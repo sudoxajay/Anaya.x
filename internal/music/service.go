@@ -1103,6 +1103,30 @@ func (s *Service) Search(ctx context.Context, query string, limit int) ([]Track,
 	return tracks, nil
 }
 
+func trackFileCacheKey(track *Track, isVideo bool) string {
+	if track == nil {
+		return ""
+	}
+	keyID := track.ID
+	if keyID == "" {
+		keyID = sanitizeFilename(track.URL)
+	}
+	if keyID == "" {
+		keyID = sanitizeFilename(track.Title)
+	}
+	return fmt.Sprintf("file:%s:%v", keyID, isVideo)
+}
+
+// InvalidateFile drops any cached file entry for track so corrupt files aren't reused.
+func (s *Service) InvalidateFile(track *Track, isVideo bool) {
+	if s == nil || s.cache == nil || track == nil {
+		return
+	}
+	if key := trackFileCacheKey(track, isVideo); key != "" {
+		s.cache.EvictFile(key)
+	}
+}
+
 // DownloadTrack downloads and caches audio or video locally by racing Ritesh and Yuki concurrently
 // so whichever API delivers the media first is used immediately.
 func (s *Service) DownloadTrack(ctx context.Context, track *Track, isVideo bool) (string, string, error) {

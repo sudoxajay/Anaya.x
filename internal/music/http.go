@@ -200,7 +200,44 @@ func downloadHTTPFile(
 		_ = os.Remove(tmpPath)
 		return fmt.Errorf("%s downloaded media too small (%d bytes)", provider, written)
 	}
+	if sniff, isErrPayload := inspectTextErrorPayload(tmpPath); isErrPayload {
+		_ = os.Remove(tmpPath)
+		return summarizeHTTPError(provider, resp.StatusCode, "text/plain", sniff)
+	}
 	return os.Rename(tmpPath, destPath)
+}
+
+func inspectTextErrorPayload(path string) ([]byte, bool) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, false
+	}
+	defer f.Close()
+
+	buf := make([]byte, 512)
+	n, _ := io.ReadFull(f, buf)
+	if n <= 0 {
+		n, _ = f.Read(buf)
+	}
+	if n <= 0 {
+		return nil, false
+	}
+	head := buf[:n]
+	trimmed := strings.ToLower(strings.TrimSpace(string(head)))
+	if strings.HasPrefix(trimmed, "<!doctype") ||
+		strings.HasPrefix(trimmed, "<html") ||
+		strings.HasPrefix(trimmed, "<?xml") {
+		return head, true
+	}
+	if strings.HasPrefix(trimmed, "{") &&
+		(strings.Contains(trimmed, `"error"`) ||
+			strings.Contains(trimmed, `"detail"`) ||
+			strings.Contains(trimmed, `"message"`) ||
+			strings.Contains(trimmed, `"success":false`) ||
+			strings.Contains(trimmed, `"ok":false`)) {
+		return head, true
+	}
+	return nil, false
 }
 
 func sanitizeFilename(in string) string {

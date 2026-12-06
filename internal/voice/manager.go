@@ -14,6 +14,7 @@ import (
 	"github.com/annihilatorrrr/gotgcall"
 
 	"anayamusic/internal/config"
+	"anayamusic/internal/music"
 )
 
 // StreamEndFunc is invoked when an audio stream reaches EOF or fails.
@@ -82,6 +83,7 @@ type Manager struct {
 	active      map[int64]telegram.InputGroupCall
 	mediaState  map[int64]participantMediaState
 	suppressEnd map[int64]int
+	opMu        [64]sync.Mutex
 	mediaSyncMu [64]sync.Mutex
 	ready       bool
 	onEnd       StreamEndFunc
@@ -98,12 +100,25 @@ func NewManager(cfg *config.Config, logger *slog.Logger) (*Manager, error) {
 		logger = slog.Default()
 	}
 
-	rtc, err := gotgcall.New(
-		gotgcall.WithFFmpegPath(cfg.FFmpegPath),
+	resolvedFFmpeg, ffVer, ffErr := music.EnsureFFmpegRuntime(cfg.FFmpegPath)
+	if ffErr != nil {
+		logger.Error("ffmpeg runtime verification failed (VC playback may fail)", "path", resolvedFFmpeg, "error", ffErr, "output", ffVer)
+	} else {
+		cfg.FFmpegPath = resolvedFFmpeg
+		logger.Info("ffmpeg runtime verified", "path", resolvedFFmpeg, "version", ffVer)
+	}
+
+	rtcOpts := []gotgcall.Option{
+		gotgcall.WithFFmpegPath(resolvedFFmpeg),
 		gotgcall.WithSharedUDPMux(),
 		gotgcall.WithDTLSCertPool(8),
+		gotgcall.WithConnectTimeout(15 * time.Second),
 		gotgcall.WithLogger(logger.With("component", "gotgcall")),
-	)
+	}
+	if cfg.LogLevel <= slog.LevelDebug {
+		rtcOpts = append(rtcOpts, gotgcall.WithFFmpegStderrLog())
+	}
+	rtc, err := gotgcall.New(rtcOpts...)
 	if err != nil {
 		return nil, fmt.Errorf("init gotgcall: %w", err)
 	}
@@ -431,9 +446,9 @@ func (m *Manager) play(ctx context.Context, chatID int64, filePath string, isVid
 		ctx = context.Background()
 	}
 	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
-		timeout := 25 * time.Second
+		timeout := 35 * time.Second
 		if isVideo {
-			timeout = 35 * time.Second
+			timeout = 45 * time.Second
 		}
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, timeout)
@@ -442,7 +457,7 @@ func (m *Manager) play(ctx context.Context, chatID int64, filePath string, isVid
 
 	errCh := make(chan error, 1)
 	go func() {
-		errCh <- m.playSync(chatID, filePath, isVideo, speed, allowCreate)
+		errCh <- m.playSync(ctx, chatID, filePath, isVideo, speed, allowCreate)
 	}()
 
 	select {
@@ -453,8 +468,17 @@ func (m *Manager) play(ctx context.Context, chatID int64, filePath string, isVid
 	}
 }
 
-func (m *Manager) playSync(chatID int64, filePath string, isVideo bool, speed float64, allowCreate bool) error {
+func (m *Manager) playSync(ctx context.Context, chatID int64, filePath string, isVideo bool, speed float64, allowCreate bool) error {
+	unlock := m.lockChatOp(chatID)
+	defer unlock()
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := m.ensureConnected(chatID, allowCreate, isVideo); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 
@@ -465,7 +489,7 @@ func (m *Manager) playSync(chatID int64, filePath string, isVideo bool, speed fl
 	pop()
 	if err != nil {
 		// If the container lacks a valid video stream, fall back to audio-only smoothly without stalling VC.
-		if isVideo {
+		if isVideo && ctx.Err() == nil {
 			audioSrc := buildSource(filePath, false, speed)
 			popA := m.pushSuppressEnd(chatID)
 			errA := m.call.SetStreamSources(chatID, audioSrc)
@@ -478,8 +502,21 @@ func (m *Manager) playSync(chatID int64, filePath string, isVideo bool, speed fl
 			src = audioSrc
 			actualIsVideo = false
 		}
+		if isMediaOrFFmpegError(err) {
+			if diag := music.DiagnoseFFmpegFile(m.cfg.FFmpegPath, filePath); diag != "" {
+				m.logger.Error("ffmpeg stream diagnostic failed", "chat_id", chatID, "file", filePath, "diag", diag, "error", err)
+				return fmt.Errorf("%w (%s)", err, diag)
+			}
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		// Retry full rejoin once if WebRTC connection went stale.
-		_ = m.Leave(chatID)
+		_ = m.leaveLocked(chatID)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if err2 := m.ensureConnected(chatID, allowCreate, actualIsVideo); err2 != nil {
 			return fmt.Errorf("stream start failed (%w) and rejoin failed (%v)", err, err2)
 		}
@@ -492,6 +529,25 @@ func (m *Manager) playSync(chatID int64, filePath string, isVideo bool, speed fl
 	}
 	m.syncParticipantMediaState(chatID, !actualIsVideo)
 	return nil
+}
+
+func isMediaOrFFmpegError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, gotgcall.ErrFile) || errors.Is(err, gotgcall.ErrFFmpegSpawn) || errors.Is(err, gotgcall.ErrFFmpegCrashed) {
+		return true
+	}
+	low := strings.ToLower(err.Error())
+	return strings.Contains(low, "input file unreadable") ||
+		strings.Contains(low, "no playable audio or video stream") ||
+		strings.Contains(low, "ffmpeg failed")
+}
+
+func (m *Manager) lockChatOp(chatID int64) func() {
+	mu := &m.opMu[uint64(chatID)%uint64(len(m.opMu))]
+	mu.Lock()
+	return mu.Unlock
 }
 
 func (m *Manager) ensureConnected(chatID int64, allowCreate, isVideo bool) error {
@@ -830,6 +886,12 @@ func IsGroupCallEndedError(err error) bool {
 
 // Leave stops media and disconnects from the Telegram voice chat.
 func (m *Manager) Leave(chatID int64) error {
+	unlock := m.lockChatOp(chatID)
+	defer unlock()
+	return m.leaveLocked(chatID)
+}
+
+func (m *Manager) leaveLocked(chatID int64) error {
 	pop := m.pushSuppressEnd(chatID)
 	defer pop()
 

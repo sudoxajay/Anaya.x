@@ -634,3 +634,24 @@ func TestAutoplayBlocksJunkAndPrefersOfficialStudioHits(t *testing.T) {
 		}
 	}
 }
+
+func TestRejectsDisguisedHTMLErrorDownload(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		_, _ = w.Write([]byte("<!DOCTYPE html><html><head><title>Upstream Blocked</title></head><body>" + strings.Repeat("x", 1500) + "</body></html>"))
+	}))
+	defer srv.Close()
+
+	svc := NewService(
+		NewRiteshClient(srv.URL, "rkey", 3*time.Second, 5*time.Second),
+		nil,
+		NewCache(5*time.Minute),
+		t.TempDir(),
+		2,
+		slog.Default(),
+	)
+	_, _, err := svc.DownloadTrack(context.Background(), &Track{ID: "badHtml0001", Title: "Bad"}, false)
+	if err == nil || !strings.Contains(err.Error(), "Upstream Blocked") {
+		t.Fatalf("expected disguised HTML body > 1024 bytes to be rejected cleanly, got err=%v", err)
+	}
+}

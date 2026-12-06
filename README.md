@@ -91,7 +91,7 @@ chmod +x build.sh start.sh
 
 ## Heroku Deployment
 
-`ANAYA.x` includes `Procfile` (`worker: bot`), `Aptfile` (`ffmpeg`), `app.json` (`heroku-24` + Go/Apt buildpacks), plus `Dockerfile` and `heroku.yml` for container deployments.
+`ANAYA.x` includes `Procfile` (`worker: bot`), `app.json` (`heroku-24` + static FFmpeg & Go buildpacks), `Aptfile` fallback (`ffmpeg`), plus `Dockerfile` and `heroku.yml` for container deployments.
 
 ### One-Click Deploy
 [![Deploy to Heroku](https://www.herokucdn.com/deploy/button.svg)](https://heroku.com/deploy?template=https://github.com/sudoxajay/Anaya.x)
@@ -99,7 +99,7 @@ chmod +x build.sh start.sh
 ### Heroku CLI (Buildpacks — Recommended)
 ```bash
 heroku create your-anayax-bot --stack heroku-24
-heroku buildpacks:add --index 1 heroku-community/apt
+heroku buildpacks:add --index 1 https://github.com/jonathanong/heroku-buildpack-ffmpeg-latest.git
 heroku buildpacks:add --index 2 heroku/go
 heroku config:set BOT_TOKEN="..." MONGO_URI="mongodb+srv://..." OWNER_ID="..." RITESH_API_KEY="..." YUKI_API_KEY="..."
 git push heroku main

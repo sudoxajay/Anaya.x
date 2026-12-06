@@ -376,3 +376,23 @@ func TestEditGroupCallParticipantReqMatchesTLSchema(t *testing.T) {
 		}
 	}
 }
+
+func TestErrFileSkipsPointlessLeaveAndRejoin(t *testing.T) {
+	rtc := newFakeRTCClient()
+	rtc.setSourceErr = func(int64, gotgcall.Source) error {
+		return gotgcall.ErrFile
+	}
+	sig := newFakeCallSignaler()
+	mgr := newTestVoiceManager(rtc, sig)
+
+	err := mgr.Play(context.Background(), -100777888, "downloads/bad.mp3", false, 1.0)
+	if !errors.Is(err, gotgcall.ErrFile) {
+		t.Fatalf("expected gotgcall.ErrFile, got %v", err)
+	}
+	if len(sig.leaves) != 0 {
+		t.Fatalf("expected 0 LeaveGroupCall calls on ErrFile (no pointless VC leave/rejoin), got %d", len(sig.leaves))
+	}
+	if len(sig.joins) != 1 {
+		t.Fatalf("expected single JoinGroupCall attempt without rejoin retry, got %d", len(sig.joins))
+	}
+}

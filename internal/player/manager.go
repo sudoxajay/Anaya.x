@@ -445,14 +445,31 @@ func (m *Manager) ensureTrackDownloaded(ctx context.Context, qt *QueuedTrack) er
 	filePath := qt.Track.LocalPath
 	if filePath != "" {
 		if info, err := os.Stat(filePath); err == nil && info.Size() >= 1024 {
-			music.PopulateTrackDuration(qt.Track, m.cfg.FFmpegPath)
-			return nil
+			if vErr := music.VerifyPlayableMedia(filePath, m.cfg.FFmpegPath); vErr == nil {
+				music.PopulateTrackDuration(qt.Track, m.cfg.FFmpegPath)
+				return nil
+			} else {
+				m.logger.Warn("discarding unreadable cached media file", "path", filePath, "error", vErr)
+				_ = os.Remove(filePath)
+				m.music.InvalidateFile(qt.Track, qt.IsVideo)
+			}
 		}
 		qt.Track.LocalPath = ""
 	}
 	dlCtx, cancel := context.WithTimeout(ctx, m.cfg.DownloadTimeout)
 	defer cancel()
 	downloadedPath, srcName, err := m.music.DownloadTrack(dlCtx, qt.Track, qt.IsVideo)
+	if err == nil && downloadedPath != "" {
+		if vErr := music.VerifyPlayableMedia(downloadedPath, m.cfg.FFmpegPath); vErr != nil {
+			m.logger.Warn("downloaded file failed media verification", "path", downloadedPath, "source", srcName, "error", vErr)
+			_ = os.Remove(downloadedPath)
+			m.music.InvalidateFile(qt.Track, qt.IsVideo)
+			if qt.IsAutoplay && qt.Track != nil {
+				music.MarkTrackFailed(qt.Track.ID)
+			}
+			return fmt.Errorf("%w: %v", ErrTrackNotFound, vErr)
+		}
+	}
 	if err != nil && qt.IsAutoplay && qt.Track != nil {
 		music.MarkTrackFailed(qt.Track.ID)
 	}
@@ -489,9 +506,9 @@ func (m *Manager) startTrackLockedOut(ctx context.Context, st *ChatState, callCh
 		m.logger.Debug("assistant auto-join check note", "chat_id", callChatID, "error", err)
 	}
 
-	voiceTimeout := 25 * time.Second
+	voiceTimeout := 35 * time.Second
 	if qt.IsVideo {
-		voiceTimeout = 35 * time.Second
+		voiceTimeout = 45 * time.Second
 	}
 	voiceCtx, voiceCancel := context.WithTimeout(ctx, voiceTimeout)
 	var err error

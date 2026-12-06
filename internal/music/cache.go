@@ -134,6 +134,13 @@ func (c *Cache) SetFile(key, path string) {
 	c.mu.Unlock()
 }
 
+// EvictFile removes a cached file entry (used when a file on disk fails validation).
+func (c *Cache) EvictFile(key string) {
+	c.mu.Lock()
+	delete(c.files, key)
+	c.mu.Unlock()
+}
+
 // DoDownload deduplicates concurrent downloads for the same cache key. A caller that joins an
 // in-flight download stops waiting when its own ctx ends, and if the download it joined was
 // cancelled by its starter (not by this caller) it retries as the new leader instead of
