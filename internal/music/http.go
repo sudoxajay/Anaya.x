@@ -1,0 +1,254 @@
+package music
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// RateLimitError indicates the upstream API returned HTTP 429 Too Many Requests.
+type RateLimitError struct {
+	Provider   string
+	RetryAfter time.Duration
+}
+
+type cooldownTracker struct {
+	mu    sync.Mutex
+	until time.Time
+}
+
+func (c *cooldownTracker) check(provider string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if time.Now().Before(c.until) {
+		return &RateLimitError{Provider: provider, RetryAfter: time.Until(c.until)}
+	}
+	return nil
+}
+
+func (c *cooldownTracker) mark(d time.Duration) {
+	if d <= 0 {
+		d = 30 * time.Second
+	}
+	c.mu.Lock()
+	c.until = time.Now().Add(d)
+	c.mu.Unlock()
+}
+
+func fetchAPIBody(ctx context.Context, client *http.Client, endpoint, provider string, cd *cooldownTracker) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "AnayaMusicBot-Go/1.0")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusTooManyRequests {
+		retry := parseRetryAfter(resp.Header.Get("Retry-After"))
+		if cd != nil {
+			cd.mark(retry)
+		}
+		return nil, &RateLimitError{Provider: provider, RetryAfter: retry}
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return nil, err
+	}
+	ct := resp.Header.Get("Content-Type")
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, summarizeHTTPError(provider, resp.StatusCode, ct, body)
+	}
+	lowerCT := strings.ToLower(ct)
+	lowerBody := strings.ToLower(strings.TrimSpace(string(body)))
+	if strings.Contains(lowerCT, "text/html") || strings.HasPrefix(lowerBody, "<!doctype html") || strings.HasPrefix(lowerBody, "<html") {
+		return nil, summarizeHTTPError(provider, resp.StatusCode, ct, body)
+	}
+	return body, nil
+}
+
+func downloadFromCandidates(
+	ctx context.Context,
+	client *http.Client,
+	candidates []string,
+	destPath, provider string,
+	cd *cooldownTracker,
+) (string, error) {
+	var onRL func(time.Duration)
+	if cd != nil {
+		onRL = cd.mark
+	}
+	var lastErr error
+	for _, endpoint := range candidates {
+		err := downloadHTTPFile(ctx, client, endpoint, destPath, provider, onRL)
+		if err == nil {
+			return destPath, nil
+		}
+		lastErr = err
+		var rl *RateLimitError
+		if errors.As(err, &rl) {
+			return "", err
+		}
+	}
+	return "", lastErr
+}
+
+// sharedMusicTransport keeps warm HTTP/2 + TLS keep-alive pools across Ritesh and Yuki requests
+// so repeated searches, playlist lookups, and media downloads avoid repeated TLS handshakes.
+var sharedMusicTransport = &http.Transport{
+	MaxIdleConns:          64,
+	MaxIdleConnsPerHost:   24,
+	IdleConnTimeout:       90 * time.Second,
+	TLSHandshakeTimeout:   8 * time.Second,
+	ResponseHeaderTimeout: 12 * time.Second,
+	ExpectContinueTimeout: 1 * time.Second,
+	ForceAttemptHTTP2:     true,
+}
+
+func newMusicHTTPClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout:   timeout,
+		Transport: sharedMusicTransport,
+	}
+}
+
+func (e *RateLimitError) Error() string {
+	return fmt.Sprintf("%s rate-limited (retry after %s)", e.Provider, e.RetryAfter)
+}
+
+func parseRetryAfter(val string) time.Duration {
+	val = strings.TrimSpace(val)
+	if val == "" {
+		return 30 * time.Second
+	}
+	if secs, err := strconv.Atoi(val); err == nil && secs > 0 {
+		return time.Duration(secs) * time.Second
+	}
+	return 30 * time.Second
+}
+
+func downloadHTTPFile(
+	ctx context.Context,
+	client *http.Client,
+	endpoint string,
+	destPath string,
+	provider string,
+	onRateLimit func(time.Duration),
+) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("User-Agent", "AnayaMusicBot-Go/1.0")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusTooManyRequests {
+		retry := parseRetryAfter(resp.Header.Get("Retry-After"))
+		if onRateLimit != nil {
+			onRateLimit(retry)
+		}
+		return &RateLimitError{Provider: provider, RetryAfter: retry}
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return summarizeHTTPError(provider+" stream", resp.StatusCode, resp.Header.Get("Content-Type"), snippet)
+	}
+
+	ct := strings.ToLower(resp.Header.Get("Content-Type"))
+	if strings.Contains(ct, "application/json") || strings.Contains(ct, "text/html") {
+		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return summarizeHTTPError(provider, resp.StatusCode, ct, snippet)
+	}
+
+	if err := os.MkdirAll(filepath.Dir(destPath), 0o755); err != nil {
+		return err
+	}
+	tmpPath := destPath + ".part"
+	f, err := os.Create(tmpPath)
+	if err != nil {
+		return err
+	}
+	written, copyErr := io.Copy(f, resp.Body)
+	closeErr := f.Close()
+	if copyErr != nil {
+		_ = os.Remove(tmpPath)
+		return copyErr
+	}
+	if closeErr != nil {
+		_ = os.Remove(tmpPath)
+		return closeErr
+	}
+	if written < 1024 {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("%s downloaded media too small (%d bytes)", provider, written)
+	}
+	return os.Rename(tmpPath, destPath)
+}
+
+func sanitizeFilename(in string) string {
+	var b strings.Builder
+	for _, r := range in {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// summarizeHTTPError formats an upstream HTTP error cleanly without leaking raw HTML/JS pages.
+func summarizeHTTPError(provider string, statusCode int, contentType string, body []byte) error {
+	raw := strings.TrimSpace(string(body))
+	lowerCT := strings.ToLower(contentType)
+	lowerBody := strings.ToLower(raw)
+
+	if strings.Contains(lowerCT, "text/html") || strings.Contains(lowerBody, "<!doctype html") || strings.Contains(lowerBody, "<html") {
+		if title := extractHTMLTitle(raw); title != "" {
+			return fmt.Errorf("%s HTTP %d: %s (upstream temporarily unavailable)", provider, statusCode, title)
+		}
+		return fmt.Errorf("%s HTTP %d: upstream service temporarily unavailable", provider, statusCode)
+	}
+
+	if len(raw) > 220 {
+		raw = raw[:220] + "..."
+	}
+	if raw == "" {
+		return fmt.Errorf("%s HTTP %d", provider, statusCode)
+	}
+	return fmt.Errorf("%s HTTP %d: %s", provider, statusCode, raw)
+}
+
+func extractHTMLTitle(raw string) string {
+	lower := strings.ToLower(raw)
+	start := strings.Index(lower, "<title>")
+	if start < 0 {
+		return ""
+	}
+	start += len("<title>")
+	end := strings.Index(lower[start:], "</title>")
+	if end < 0 {
+		return ""
+	}
+	title := strings.TrimSpace(raw[start : start+end])
+	if len(title) > 80 {
+		return title[:80]
+	}
+	return title
+}

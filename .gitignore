@@ -1,0 +1,16 @@
+# Binaries & build outputs
+/bin/
+anayamusic
+*.exe
+
+# Runtime data & sessions
+/downloads/*
+!/downloads/.gitkeep
+/logs/*.log
+/logs/rich_file_ids.json
+*.db
+*.session
+*.dat
+
+# Secrets
+.env

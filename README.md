@@ -1,0 +1,90 @@
+# ANAYA.x — Telegram Music Bot (Go)
+
+A high-concurrency, modular **Telegram Group Voice Chat & Music Downloader Bot** written purely in **Go (Golang)**, using **MongoDB**, **Bot API 9.4/10.x colored inline keyboards & Rich Messages**, **Pure-Go WebRTC Voice Chat (`gotgcall` + `gogram`)**, and a concurrent **Ritesh + Yuki API** music pipeline (`internal/music/service.go`).
+
+## Highlights
+
+- **Pure Go Stack (`CGO_ENABLED=0`)**:
+  - Bot Frontend: `github.com/PaulSonOfLars/gotgbot/v2` (colored inline buttons `primary` / `success` / `danger` + Rich Messages via `SendRichMessage`, `SendRichMessageDraft`, `<table bordered striped>`, `<details>`, and embedded `<img src="tg://photo?id=..."/>`)
+  - Voice Chat Engine: `github.com/annihilatorrrr/gotgcall` (Pion WebRTC v4 + `ffmpeg`, shared UDP mux)
+  - MTProto Assistant: `github.com/amarnathcjd/gogram` with **native pure-Go Pyrogram String Session (v1 & v2)**, Telethon, and Gogram session support (`internal/voice/session.go`)
+  - Database: Official MongoDB Go Driver (`go.mongodb.org/mongo-driver/v2`)
+- **Dynamic Identity**:
+  - Automatically fetches the bot's Telegram `FirstName` and `@Username` via `GetMe()` on startup (leave `BOT_NAME=` empty in `.env`).
+  - Displays the **`Developer`** button (opens `OWNER_URL` if set, or displays `OWNER_ID` popup) with clean music-only Start & Now Playing controls (no Mini App / Room buttons).
+- **Unified Music Provider Pipeline (`internal/music/service.go`)**:
+  - **Ritesh API** (`https://api.riteshyt.in`) + **Yuki API** (`https://music.yukiapi.site` + backup `https://play.yukiapi.site`) implemented directly inside `internal/music/service.go` and raced concurrently (fastest valid response wins).
+  - Supports YouTube search/info/playlists, external platform extraction, synced/plain lyrics, TTL metadata & disk caching, in-flight download deduplication, rate-limit (`429`) cooldown tracking, and bounded download concurrency.
+- **Full Voice Chat & Bot Features**:
+  - `/play`, `/vplay`, `/cplay`, `/pause`, `/resume`, `/stop`, `/skip`, `/queue`, `/shuffle`, `/seek`, `/seekback`, `/loop`, `/autoplay`, `/speed` (`0.5x–2.0x`), `/song`, `/lyrics`, `/search`, `/extract`
+  - **Guest Mode**, **Smart Autoplay** (peer-artist discovery & cooldowns), **Logger Group** add/remove & PM `/start` cards, and **`/broadcast` / `/gcast` with inline buttons** (`-btn`, `-user`, `-pin`, reply button auto-copy).
+
+## Prerequisites (Linux VPS)
+
+1. **Go 1.26+**
+2. **FFmpeg** installed on `PATH`
+3. **MongoDB** running locally or Atlas URI
+
+## Configuration
+
+Copy `.env.example` to `.env` and fill in your values:
+
+```bash
+cp .env.example .env
+```
+
+Key environment variables:
+- `BOT_TOKEN`: Telegram bot token from `@BotFather`
+- `API_ID`, `API_HASH`, `ASSISTANT_SESSION`: Telegram MTProto credentials and assistant userbot session for joining Group Voice Chats
+- `OWNER_ID`: Numeric Telegram ID of the bot owner
+- `OWNER_URL`: Optional URL for the `DEV` button (leave empty to show Developer ID popup on click)
+- `SUPPORT_URL`, `UPDATES_URL`, `JOIN_URL`: Links for Start and Help buttons
+- `MONGO_URI`, `MONGO_DB`: MongoDB connection string and database name
+- `RITESH_API_KEY`, `YUKI_API_KEY`: API keys for Ritesh (Primary) and Yuki (Fallback)
+
+## Build & Run
+
+```bash
+chmod +x build.sh start.sh
+./build.sh
+./start.sh
+```
+
+> **Note for Android/Termux (`Go 1.23+`):** `./build.sh` automatically adds `-ldflags="-checklinkname=0"` (required by `pion/webrtc` -> `wlynxg/anet` on Android). On Linux VPS, standard `go build ./cmd/bot` works directly without extra flags.
+
+## VPS Deployment
+
+### systemd
+1. Copy the project to `/opt/ANAYAMUSIC` and run `./build.sh`.
+2. Install the service unit:
+   ```bash
+   sudo cp anayamusic.service /etc/systemd/system/anayamusic.service
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now anayamusic
+   sudo journalctl -u anayamusic -f
+   ```
+
+### PM2
+1. Install PM2 once on your VPS (requires Node.js):
+   ```bash
+   npm install -g pm2
+   ```
+2. Build and start the bot with PM2:
+   ```bash
+   chmod +x build.sh start.sh
+   ./build.sh
+   pm2 start ecosystem.config.cjs
+   pm2 save
+   ```
+3. Enable auto-start on server reboot (run the command `pm2 startup` prints if prompted):
+   ```bash
+   pm2 startup
+   pm2 save
+   ```
+4. Useful PM2 commands:
+   ```bash
+   pm2 status
+   pm2 logs anaya-music
+   # Update & rebuild after git pull:
+   git pull origin main && ./build.sh && pm2 restart anaya-music
+   ```
