@@ -40,30 +40,42 @@
     },
     "API_ID": {
       "description": "Telegram MTProto API ID from https://my.telegram.org (needed for Group VC playback)",
+      "value": "",
       "required": false
     },
     "API_HASH": {
       "description": "Telegram MTProto API Hash from https://my.telegram.org (needed for Group VC playback)",
+      "value": "",
       "required": false
     },
     "ASSISTANT_SESSION": {
       "description": "Assistant String Session (Pyrogram v1/v2, Gogram, or Telethon) for Group Voice Chats",
+      "value": "",
+      "required": false
+    },
+    "BOT_NAME": {
+      "description": "Optional bot display name override (leave empty to auto-fetch Telegram FirstName)",
+      "value": "",
       "required": false
     },
     "OWNER_ID": {
       "description": "Numeric Telegram User ID of the bot owner",
+      "value": "",
       "required": false
     },
     "SUDO_USERS": {
       "description": "Comma-separated numeric Telegram User IDs for sudo admins",
+      "value": "",
       "required": false
     },
     "OWNER_URL": {
       "description": "Optional URL opened by the Developer button (leave empty for Owner ID popup)",
+      "value": "",
       "required": false
     },
     "OWNER_NAME": {
       "description": "Optional signature name shown on the /start welcome card",
+      "value": "",
       "required": false
     },
     "SUPPORT_URL": {
@@ -81,17 +93,114 @@
       "value": "https://t.me/AnayaNetwork",
       "required": false
     },
+    "WEBSITE_URL": {
+      "description": "Optional Website URL",
+      "value": "",
+      "required": false
+    },
+    "START_MEDIA": {
+      "description": "Start welcome image/banner path or HTTPS URL",
+      "value": "assets/welcome.png",
+      "required": false
+    },
+    "HELP_IMAGE": {
+      "description": "Help banner image path or HTTPS URL",
+      "value": "assets/help.png",
+      "required": false
+    },
+    "PLAYER_VIDEO": {
+      "description": "Optional Now Playing video banner URL or path",
+      "value": "",
+      "required": false
+    },
+    "RITESH_API_BASE": {
+      "description": "Ritesh Music API base URL",
+      "value": "https://api.riteshyt.in",
+      "required": false
+    },
     "RITESH_API_KEY": {
       "description": "Ritesh Music API key (optional if YUKI_API_KEY is set)",
+      "value": "",
+      "required": false
+    },
+    "YUKI_API_PRIMARY": {
+      "description": "Yuki Music API primary base URL",
+      "value": "https://music.yukiapi.site",
+      "required": false
+    },
+    "YUKI_API_BACKUP": {
+      "description": "Yuki Music API backup base URL",
+      "value": "https://play.yukiapi.site",
       "required": false
     },
     "YUKI_API_KEY": {
       "description": "Yuki Music API key (optional if RITESH_API_KEY is set)",
+      "value": "",
+      "required": false
+    },
+    "OPENAI_API_KEY": {
+      "description": "Optional OpenAI API key for /gpt command",
+      "value": "",
+      "required": false
+    },
+    "OPENAI_BASE_URL": {
+      "description": "OpenAI-compatible base URL",
+      "value": "https://api.openai.com/v1",
+      "required": false
+    },
+    "OPENAI_MODEL": {
+      "description": "Model used by /gpt command",
+      "value": "gpt-4o-mini",
+      "required": false
+    },
+    "FFMPEG_PATH": {
+      "description": "Path to ffmpeg binary",
+      "value": "ffmpeg",
+      "required": false
+    },
+    "DOWNLOAD_DIR": {
+      "description": "Temporary directory for downloaded tracks",
+      "value": "downloads",
+      "required": false
+    },
+    "LOG_DIR": {
+      "description": "Directory for runtime logs",
+      "value": "logs",
+      "required": false
+    },
+    "LOG_LEVEL": {
+      "description": "Log verbosity (debug, info, warn, error)",
+      "value": "info",
       "required": false
     },
     "LOG_GROUP_ID": {
       "description": "Optional Telegram group ID (e.g. -100...) to log bot start and group add/remove events",
       "value": "0",
+      "required": false
+    },
+    "HTTP_TIMEOUT_SEC": {
+      "description": "HTTP API request timeout in seconds",
+      "value": "20",
+      "required": false
+    },
+    "DOWNLOAD_TIMEOUT_SEC": {
+      "description": "Media download timeout in seconds",
+      "value": "120",
+      "required": false
+    },
+    "MAX_CONCURRENT_DOWNLOADS": {
+      "description": "Maximum concurrent track downloads",
+      "value": "8",
+      "required": false
+    },
+    "CACHE_TTL_MINUTES": {
+      "description": "Track metadata and file cache TTL in minutes",
+      "value": "30",
+      "required": false
+    },
+    "MAX_QUEUE_SIZE": {
+      "description": "Maximum queue length per group chat",
+      "value": "100",
       "required": false
     },
     "AUTOPLAY_DEFAULT": {
