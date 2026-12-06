@@ -88,3 +88,29 @@ chmod +x build.sh start.sh
    # Update & rebuild after git pull:
    git pull origin main && ./build.sh && pm2 restart anaya-music
    ```
+
+## Heroku Deployment
+
+`ANAYA.x` includes `Procfile` (`worker: bot`), `Aptfile` (`ffmpeg`), `app.json` (`heroku-24` + Go/Apt buildpacks), plus `Dockerfile` and `heroku.yml` for container deployments.
+
+### One-Click Deploy
+[![Deploy to Heroku](https://www.herokucdn.com/deploy/button.svg)](https://heroku.com/deploy?template=https://github.com/sudoxajay/Anaya.x)
+
+### Heroku CLI (Buildpacks — Recommended)
+```bash
+heroku create your-anayax-bot --stack heroku-24
+heroku buildpacks:add --index 1 heroku-community/apt
+heroku buildpacks:add --index 2 heroku/go
+heroku config:set BOT_TOKEN="..." MONGO_URI="mongodb+srv://..." OWNER_ID="..." RITESH_API_KEY="..." YUKI_API_KEY="..."
+git push heroku main
+heroku ps:scale worker=1
+heroku logs --tail
+```
+
+### Heroku CLI (Docker Container Stack)
+```bash
+heroku create your-anayax-bot --stack container
+heroku config:set BOT_TOKEN="..." MONGO_URI="mongodb+srv://..." OWNER_ID="..." RITESH_API_KEY="..." YUKI_API_KEY="..."
+git push heroku main
+heroku ps:scale worker=1
+```

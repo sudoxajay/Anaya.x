@@ -1,5 +1,8 @@
 module anayamusic
 
+// +heroku goVersion go1.27
+// +heroku install ./cmd/bot
+
 go 1.27.4
 
 require (

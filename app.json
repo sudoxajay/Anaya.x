@@ -1,0 +1,103 @@
+{
+  "name": "ANAYA.x Music Bot",
+  "description": "High-concurrency Telegram Group Voice Chat & Music Downloader Bot written purely in Go with unified Ritesh & Yuki APIs.",
+  "repository": "https://github.com/sudoxajay/Anaya.x",
+  "keywords": [
+    "telegram",
+    "music",
+    "bot",
+    "golang",
+    "voice-chat",
+    "webrtc"
+  ],
+  "stack": "heroku-24",
+  "buildpacks": [
+    {
+      "url": "heroku-community/apt"
+    },
+    {
+      "url": "heroku/go"
+    }
+  ],
+  "formation": {
+    "worker": {
+      "quantity": 1
+    }
+  },
+  "env": {
+    "BOT_TOKEN": {
+      "description": "Telegram Bot Token from @BotFather",
+      "required": true
+    },
+    "MONGO_URI": {
+      "description": "MongoDB Atlas connection URI (e.g. mongodb+srv://...)",
+      "required": true
+    },
+    "MONGO_DB": {
+      "description": "MongoDB database name",
+      "value": "anayamusic",
+      "required": false
+    },
+    "API_ID": {
+      "description": "Telegram MTProto API ID from https://my.telegram.org (needed for Group VC playback)",
+      "required": false
+    },
+    "API_HASH": {
+      "description": "Telegram MTProto API Hash from https://my.telegram.org (needed for Group VC playback)",
+      "required": false
+    },
+    "ASSISTANT_SESSION": {
+      "description": "Assistant String Session (Pyrogram v1/v2, Gogram, or Telethon) for Group Voice Chats",
+      "required": false
+    },
+    "OWNER_ID": {
+      "description": "Numeric Telegram User ID of the bot owner",
+      "required": false
+    },
+    "SUDO_USERS": {
+      "description": "Comma-separated numeric Telegram User IDs for sudo admins",
+      "required": false
+    },
+    "OWNER_URL": {
+      "description": "Optional URL opened by the Developer button (leave empty for Owner ID popup)",
+      "required": false
+    },
+    "OWNER_NAME": {
+      "description": "Optional signature name shown on the /start welcome card",
+      "required": false
+    },
+    "SUPPORT_URL": {
+      "description": "Support group/chat URL or @username",
+      "value": "https://t.me/AnayaNetwork",
+      "required": false
+    },
+    "UPDATES_URL": {
+      "description": "Updates channel URL or @username",
+      "value": "https://t.me/AnayaNetwork",
+      "required": false
+    },
+    "JOIN_URL": {
+      "description": "Join channel URL or @username",
+      "value": "https://t.me/AnayaNetwork",
+      "required": false
+    },
+    "RITESH_API_KEY": {
+      "description": "Ritesh Music API key (optional if YUKI_API_KEY is set)",
+      "required": false
+    },
+    "YUKI_API_KEY": {
+      "description": "Yuki Music API key (optional if RITESH_API_KEY is set)",
+      "required": false
+    },
+    "LOG_GROUP_ID": {
+      "description": "Optional Telegram group ID (e.g. -100...) to log bot start and group add/remove events",
+      "value": "0",
+      "required": false
+    },
+    "AUTOPLAY_DEFAULT": {
+      "description": "Enable Autoplay by default in new chats (true/false)",
+      "value": "false",
+      "required": false
+    }
+  }
+}

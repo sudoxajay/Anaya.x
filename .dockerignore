@@ -1,0 +1,10 @@
+.git
+.env
+bin/
+downloads/*
+!downloads/.gitkeep
+logs/*
+!logs/.gitkeep
+*.db
+*.session
+*.dat
