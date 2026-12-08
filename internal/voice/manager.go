@@ -939,37 +939,38 @@ func (m *Manager) Close() {
 }
 
 func buildSource(source string, isVideo bool, speed float64) gotgcall.Source {
-	if speed != 1.0 && speed > 0 {
-		af := buildAtempoFilter(speed)
-		audioCmd := fmt.Sprintf(`ffmpeg -i %s -af "%s"`, shellQuote(source), af)
-		if !isVideo {
-			return gotgcall.FromShell(audioCmd, gotgcall.TrackAudio)
-		}
-		videoCmd := fmt.Sprintf(`ffmpeg -i %s -vf "setpts=PTS/%.4f"`, shellQuote(source), speed)
-		return gotgcall.FromShells(audioCmd, videoCmd)
+	quoted := shellQuote(source)
+	isHTTP := strings.HasPrefix(source, "http://") || strings.HasPrefix(source, "https://")
+
+	probePrefix := "-fflags +discardcorrupt+genpts -err_detect ignore_err -analyzeduration 1000000 -probesize 512k"
+	if isHTTP {
+		probePrefix += " -reconnect 1 -reconnect_at_eof 1 -reconnect_streamed 1 -reconnect_delay_max 5 -timeout 10000000"
 	}
 
-	opts := gotgcall.EncodeOptions{}
-	if isVideo {
-		opts = gotgcall.EncodeOptions{
-			Tracks:           gotgcall.TrackAudio | gotgcall.TrackVideo,
-			VideoWidth:       640,
-			VideoHeight:      360,
-			VideoFPS:         24,
-			VideoBitrateKbps: 400,
-			AudioBitrateKbps: 128,
-		}
+	afFlag := ""
+	vfFilter := "scale=640:360:force_original_aspect_ratio=decrease,pad=640:360:(ow-iw)/2:(oh-ih)/2"
+	if speed != 1.0 && speed > 0 {
+		afFlag = fmt.Sprintf(` -af "%s"`, buildAtempoFilter(speed))
+		vfFilter = fmt.Sprintf("setpts=PTS/%.4f,%s", speed, vfFilter)
 	}
-	if strings.HasPrefix(source, "http://") || strings.HasPrefix(source, "https://") {
-		return gotgcall.FromURL(source, opts)
+
+	audioCmd := fmt.Sprintf(`ffmpeg -hide_banner -loglevel error -nostdin %s -i %s -map 0:a? -vn -sn -dn%s -c:a libopus -b:a 128k -vbr on -compression_level 6 -frame_duration 20 -page_duration 20000 -application audio -mapping_family 0 -ar 48000 -ac 2 -threads 1 -f ogg pipe:1`, probePrefix, quoted, afFlag)
+	if !isVideo {
+		return gotgcall.FromShell(audioCmd, gotgcall.TrackAudio)
 	}
-	return gotgcall.FromFile(source, opts)
+	videoCmd := fmt.Sprintf(`ffmpeg -hide_banner -loglevel error -nostdin -re %s -i %s -map 0:v? -an -sn -dn -c:v libvpx -b:v 400k -minrate 250k -maxrate 450k -bufsize 800k -deadline realtime -cpu-used 6 -threads 2 -vf %s -r 24 -g 48 -keyint_min 48 -auto-alt-ref 0 -error-resilient 1 -f ivf pipe:1`, probePrefix, quoted, vfFilter)
+	ms := gotgcall.FromShells(audioCmd, videoCmd)
+	if !isHTTP {
+		ms.WithParallelSpawn()
+	}
+	return ms
 }
 
-// shellQuote single-quotes s for a POSIX shell so characters like $, ` and " in a path or URL
-// are never interpreted by the shell.
+// shellQuote double-quotes s using gotgcall's tokenizeShell escape rules (\\ and \")
+// so file paths with spaces or single quotes pass safely without /bin/sh invocation.
 func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	repl := strings.NewReplacer(`\`, `\\`, `"`, `\"`)
+	return `"` + repl.Replace(s) + `"`
 }
 
 // buildAtempoFilter chains ffmpeg atempo filters for arbitrary ratios (atempo accepts [0.5, 2.0] per stage).

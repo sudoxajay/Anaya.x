@@ -396,3 +396,24 @@ func TestErrFileSkipsPointlessLeaveAndRejoin(t *testing.T) {
 		t.Fatalf("expected single JoinGroupCall attempt without rejoin retry, got %d", len(sig.joins))
 	}
 }
+
+func TestBuildSourceTracksAndDoubleQuotePathHandling(t *testing.T) {
+	if got := shellQuote(`/tmp/song "mix" 'v1'.mp3`); got != `"/tmp/song \"mix\" 'v1'.mp3"` {
+		t.Fatalf("unexpected double-quoted ffmpeg argument: %s", got)
+	}
+
+	aud := buildSource("downloads/my song.mp3", false, 1.0)
+	if aud.Tracks() != gotgcall.TrackAudio {
+		t.Fatalf("expected TrackAudio for audio buildSource, got %v", aud.Tracks())
+	}
+
+	vid := buildSource("downloads/my video.mp4", true, 1.0)
+	if vid.Tracks() != (gotgcall.TrackAudio | gotgcall.TrackVideo) {
+		t.Fatalf("expected TrackAudio|TrackVideo for video buildSource, got %v", vid.Tracks())
+	}
+
+	vidSpd := buildSource("downloads/my video.mp4", true, 1.25)
+	if vidSpd.Tracks() != (gotgcall.TrackAudio | gotgcall.TrackVideo) {
+		t.Fatalf("expected TrackAudio|TrackVideo for speed video buildSource, got %v", vidSpd.Tracks())
+	}
+}
