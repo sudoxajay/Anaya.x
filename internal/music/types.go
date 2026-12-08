@@ -24,14 +24,14 @@ type Track struct {
 	DurationText string `json:"duration_text"`
 	Thumbnail    string `json:"thumbnail"`
 	URL          string `json:"url"`
-	Source       string `json:"source"`   // "ritesh" or "yuki"
+	Source       string `json:"source"`   // "anaya"
 	Platform     string `json:"platform"` // "youtube", "instagram", etc.
 	IsVideo      bool   `json:"is_video"`
 	DirectURL    string `json:"direct_url,omitempty"`
 	LocalPath    string `json:"local_path,omitempty"`
 }
 
-// LyricsResult holds lyrics returned by the Yuki lyrics endpoint.
+// LyricsResult holds lyrics returned by the ANAYA API lyrics endpoint.
 type LyricsResult struct {
 	Title  string
 	Artist string

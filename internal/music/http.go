@@ -106,7 +106,7 @@ func downloadFromCandidates(
 	return "", lastErr
 }
 
-// sharedMusicTransport keeps warm HTTP/2 + TLS keep-alive pools across Ritesh and Yuki requests
+// sharedMusicTransport keeps warm HTTP/2 + TLS keep-alive pools across ANAYA API requests
 // so repeated searches, playlist lookups, and media downloads avoid repeated TLS handshakes.
 var sharedMusicTransport = &http.Transport{
 	MaxIdleConns:          64,

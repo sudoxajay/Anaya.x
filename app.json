@@ -1,6 +1,6 @@
 {
   "name": "ANAYA.x Music Bot",
-  "description": "High-concurrency Telegram Group Voice Chat & Music Downloader Bot written purely in Go with unified Ritesh & Yuki APIs.",
+  "description": "High-concurrency Telegram Group Voice Chat & Music Downloader Bot written purely in Go with ANAYA Music API.",
   "repository": "https://github.com/sudoxajay/Anaya.x",
   "keywords": [
     "telegram",
@@ -113,28 +113,18 @@
       "value": "",
       "required": false
     },
-    "RITESH_API_BASE": {
-      "description": "Ritesh Music API base URL",
-      "value": "https://api.riteshyt.in",
-      "required": false
-    },
-    "RITESH_API_KEY": {
-      "description": "Ritesh Music API key (optional if YUKI_API_KEY is set)",
+    "ANAYA_API_BASE": {
+      "description": "ANAYA Music API primary base URL (e.g. https://your-anaya-api.herokuapp.com)",
       "value": "",
       "required": false
     },
-    "YUKI_API_PRIMARY": {
-      "description": "Yuki Music API primary base URL",
-      "value": "https://music.yukiapi.site",
+    "ANAYA_API_BACKUP": {
+      "description": "Optional backup ANAYA Music API base URL for automatic failover",
+      "value": "",
       "required": false
     },
-    "YUKI_API_BACKUP": {
-      "description": "Yuki Music API backup base URL",
-      "value": "https://play.yukiapi.site",
-      "required": false
-    },
-    "YUKI_API_KEY": {
-      "description": "Yuki Music API key (optional if RITESH_API_KEY is set)",
+    "ANAYA_API_KEY": {
+      "description": "ANAYA Music API key (anayaapi_...)",
       "value": "",
       "required": false
     },

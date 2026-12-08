@@ -125,7 +125,7 @@ func TestStartAndPlayerUseDynamicBotNameAndDevButton(t *testing.T) {
 
 	npState := PlayerPanelState{
 		ChatID:      -100123,
-		Track:       &music.Track{Title: "Sample Song", DurationSec: 185, DurationText: "3:05", Source: "ritesh"},
+		Track:       &music.Track{Title: "Sample Song", DurationSec: 185, DurationText: "3:05", Source: "anaya"},
 		RequesterID: 42,
 		Requester:   "Ajay",
 		ElapsedSec:  45,
@@ -166,14 +166,14 @@ func TestStartAndPlayerUseDynamicBotNameAndDevButton(t *testing.T) {
 	}
 
 	searchRM, searchMK := SearchRichMessage(cfg, "test", []music.Track{
-		{ID: "abc12345678", Title: "Song One", DurationText: "3:00", Source: "yuki"},
+		{ID: "abc12345678", Title: "Song One", DurationText: "3:00", Source: "anaya"},
 	})
 	if strings.Contains(strings.ToLower(searchRM.Html), "yuki") || strings.Contains(searchRM.Html, "<th>API</th>") || !ContainsRichButtonRows(searchRM.Html) || len(searchMK.InlineKeyboard) == 0 {
 		t.Fatalf("search UI leaked provider name or missing embedded bubble buttons: %s", searchRM.Html)
 	}
-	sanitized := SanitizeUserError(errors.New("ritesh HTTP 502 from https://api.riteshyt.in/play and yuki timeout"))
-	if strings.Contains(strings.ToLower(sanitized), "ritesh") || strings.Contains(strings.ToLower(sanitized), "yuki") || strings.Contains(sanitized, "http") {
-		t.Fatalf("SanitizeUserError leaked provider/URL: %q", sanitized)
+	sanitized := SanitizeUserError(errors.New("anaya api HTTP 502 from https://api.example.com/play with anayaapi_secret123 and yuki timeout"))
+	if strings.Contains(strings.ToLower(sanitized), "anaya api") || strings.Contains(strings.ToLower(sanitized), "yuki") || strings.Contains(sanitized, "anayaapi_") || strings.Contains(sanitized, "http") {
+		t.Fatalf("SanitizeUserError leaked provider/URL/key: %q", sanitized)
 	}
 	htmlSanitized := SanitizeUserError(errors.New("yuki HTTP 503: <!DOCTYPE html><html><head><title>Application Error</title></head><body><script>bad()</script></body></html>"))
 	if strings.Contains(strings.ToLower(htmlSanitized), "<html") || strings.Contains(strings.ToLower(htmlSanitized), "<script") {

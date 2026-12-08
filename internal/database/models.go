@@ -83,7 +83,7 @@ type PlayRecord struct {
 	Title       string    `bson:"title"`
 	Artist      string    `bson:"artist,omitempty"`
 	DurationSec int       `bson:"duration_sec"`
-	Source      string    `bson:"source"` // "ritesh" | "yuki"
+	Source      string    `bson:"source"` // "anaya"
 	PlayedAt    time.Time `bson:"played_at"`
 }
 

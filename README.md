@@ -1,6 +1,6 @@
 # ANAYA.x — Telegram Music Bot (Go)
 
-A high-concurrency, modular **Telegram Group Voice Chat & Music Downloader Bot** written purely in **Go (Golang)**, using **MongoDB**, **Bot API 9.4/10.x colored inline keyboards & Rich Messages**, **Pure-Go WebRTC Voice Chat (`gotgcall` + `gogram`)**, and a concurrent **Ritesh + Yuki API** music pipeline (`internal/music/service.go`).
+A high-concurrency, modular **Telegram Group Voice Chat & Music Downloader Bot** written purely in **Go (Golang)**, using **MongoDB**, **Bot API 9.4/10.x colored inline keyboards & Rich Messages**, **Pure-Go WebRTC Voice Chat (`gotgcall` + `gogram`)**, and the self-hosted **ANAYA Music API** pipeline (`internal/music/service.go`).
 
 ## Highlights
 
@@ -12,8 +12,8 @@ A high-concurrency, modular **Telegram Group Voice Chat & Music Downloader Bot**
 - **Dynamic Identity**:
   - Automatically fetches the bot's Telegram `FirstName` and `@Username` via `GetMe()` on startup (leave `BOT_NAME=` empty in `.env`).
   - Displays the **`Developer`** button (opens `OWNER_URL` if set, or displays `OWNER_ID` popup) with clean music-only Start & Now Playing controls (no Mini App / Room buttons).
-- **Unified Music Provider Pipeline (`internal/music/service.go`)**:
-  - **Ritesh API** (`https://api.riteshyt.in`) + **Yuki API** (`https://music.yukiapi.site` + backup `https://play.yukiapi.site`) implemented directly inside `internal/music/service.go` and raced concurrently (fastest valid response wins).
+- **ANAYA Music API Pipeline (`internal/music/service.go`)**:
+  - Uses your self-hosted **ANAYA Music API** (`ANAYA_API_BASE` + optional `ANAYA_API_BACKUP` failover with `ANAYA_API_KEY`).
   - Supports YouTube search/info/playlists, external platform extraction, synced/plain lyrics, TTL metadata & disk caching, in-flight download deduplication, rate-limit (`429`) cooldown tracking, and bounded download concurrency.
 - **Full Voice Chat & Bot Features**:
   - `/play`, `/vplay`, `/cplay`, `/pause`, `/resume`, `/stop`, `/skip`, `/queue`, `/shuffle`, `/seek`, `/seekback`, `/loop`, `/autoplay`, `/speed` (`0.5x–2.0x`), `/song`, `/lyrics`, `/search`, `/extract`
@@ -40,7 +40,7 @@ Key environment variables:
 - `OWNER_URL`: Optional URL for the `DEV` button (leave empty to show Developer ID popup on click)
 - `SUPPORT_URL`, `UPDATES_URL`, `JOIN_URL`: Links for Start and Help buttons
 - `MONGO_URI`, `MONGO_DB`: MongoDB connection string and database name
-- `RITESH_API_KEY`, `YUKI_API_KEY`: API keys for Ritesh (Primary) and Yuki (Fallback)
+- `ANAYA_API_BASE`, `ANAYA_API_KEY`, `ANAYA_API_BACKUP`: Base URL, API key, and optional backup failover URL for your self-hosted ANAYA Music API
 
 ## Build & Run
 
@@ -101,7 +101,7 @@ chmod +x build.sh start.sh
 heroku create your-anayax-bot --stack heroku-24
 heroku buildpacks:add --index 1 https://github.com/jonathanong/heroku-buildpack-ffmpeg-latest.git
 heroku buildpacks:add --index 2 heroku/go
-heroku config:set BOT_TOKEN="..." MONGO_URI="mongodb+srv://..." OWNER_ID="..." RITESH_API_KEY="..." YUKI_API_KEY="..."
+heroku config:set BOT_TOKEN="..." MONGO_URI="mongodb+srv://..." OWNER_ID="..." ANAYA_API_BASE="https://..." ANAYA_API_KEY="..."
 git push heroku main
 heroku ps:scale worker=1
 heroku logs --tail
@@ -110,7 +110,7 @@ heroku logs --tail
 ### Heroku CLI (Docker Container Stack)
 ```bash
 heroku create your-anayax-bot --stack container
-heroku config:set BOT_TOKEN="..." MONGO_URI="mongodb+srv://..." OWNER_ID="..." RITESH_API_KEY="..." YUKI_API_KEY="..."
+heroku config:set BOT_TOKEN="..." MONGO_URI="mongodb+srv://..." OWNER_ID="..." ANAYA_API_BASE="https://..." ANAYA_API_KEY="..."
 git push heroku main
 heroku ps:scale worker=1
 ```

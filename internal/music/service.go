@@ -21,398 +21,17 @@ import (
 	"unicode"
 )
 
-// RiteshClient wraps the documented Ritesh API (https://api.riteshyt.in).
-type RiteshClient struct {
-	baseURL        string
-	apiKey         string
-	httpClient     *http.Client
-	downloadClient *http.Client
-	cooldown       cooldownTracker
-}
-
-// NewRiteshClient creates a Ritesh API client with dedicated timeouts and pooled keep-alive transport.
-func NewRiteshClient(baseURL, apiKey string, httpTimeout, downloadTimeout time.Duration) *RiteshClient {
-	return &RiteshClient{
-		baseURL:        strings.TrimRight(baseURL, "/"),
-		apiKey:         strings.TrimSpace(apiKey),
-		httpClient:     newMusicHTTPClient(httpTimeout),
-		downloadClient: newMusicHTTPClient(downloadTimeout),
-	}
-}
-
-// Enabled reports whether a base URL and API key are configured.
-func (c *RiteshClient) Enabled() bool {
-	return c != nil && c.baseURL != "" && c.apiKey != ""
-}
-
-// Health calls GET /health on Ritesh API.
-func (c *RiteshClient) Health(ctx context.Context) error {
-	if c == nil || c.baseURL == "" {
-		return errors.New("ritesh base URL not configured")
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/health", nil)
-	if err != nil {
-		return err
-	}
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("ritesh health status %d", resp.StatusCode)
-	}
-	return nil
-}
-
-// Search calls GET /search?q={query}&limit={limit}&api_key={api_key}.
-func (c *RiteshClient) Search(ctx context.Context, query string, limit int) ([]Track, error) {
-	if !c.Enabled() {
-		return nil, errors.New("ritesh API key not configured")
-	}
-	if err := c.cooldown.check("ritesh"); err != nil {
-		return nil, err
-	}
-	if limit <= 0 || limit > 20 {
-		limit = 5
-	}
-
-	u, err := url.Parse(c.baseURL + "/search")
-	if err != nil {
-		return nil, err
-	}
-	q := u.Query()
-	q.Set("q", query)
-	q.Set("limit", strconv.Itoa(limit))
-	q.Set("api_key", c.apiKey)
-	u.RawQuery = q.Encode()
-
-	var payload struct {
-		Result []struct {
-			Type       string `json:"type"`
-			ID         string `json:"id"`
-			Title      string `json:"title"`
-			Duration   string `json:"duration"`
-			Link       string `json:"link"`
-			Thumbnails []struct {
-				URL string `json:"url"`
-			} `json:"thumbnails"`
-			Channel struct {
-				Name string `json:"name"`
-			} `json:"channel"`
-		} `json:"result"`
-	}
-
-	if err := c.getJSON(ctx, u.String(), &payload); err != nil {
-		return nil, err
-	}
-	if len(payload.Result) == 0 {
-		return nil, errors.New("ritesh search returned no results")
-	}
-
-	tracks := make([]Track, 0, len(payload.Result))
-	for _, item := range payload.Result {
-		if item.ID == "" && item.Title == "" {
-			continue
-		}
-		thumb := ""
-		if len(item.Thumbnails) > 0 {
-			thumb = item.Thumbnails[0].URL
-		}
-		durSec := ParseDuration(item.Duration)
-		durText := item.Duration
-		if durText == "" && durSec > 0 {
-			durText = FormatDuration(durSec)
-		}
-		link := item.Link
-		if link == "" && item.ID != "" {
-			link = "https://www.youtube.com/watch?v=" + item.ID
-		}
-		tracks = append(tracks, Track{
-			ID:           item.ID,
-			Title:        item.Title,
-			Artist:       item.Channel.Name,
-			DurationSec:  durSec,
-			DurationText: durText,
-			Thumbnail:    thumb,
-			URL:          link,
-			Source:       "ritesh",
-			Platform:     "youtube",
-		})
-	}
-	if len(tracks) == 0 {
-		return nil, errors.New("ritesh search returned empty track entries")
-	}
-	return tracks, nil
-}
-
-// Details calls GET /details?link={link_or_id}&api_key={api_key}.
-func (c *RiteshClient) Details(ctx context.Context, linkOrID string) (*Track, error) {
-	if !c.Enabled() {
-		return nil, errors.New("ritesh API key not configured")
-	}
-	if err := c.cooldown.check("ritesh"); err != nil {
-		return nil, err
-	}
-
-	u, err := url.Parse(c.baseURL + "/details")
-	if err != nil {
-		return nil, err
-	}
-	q := u.Query()
-	q.Set("link", linkOrID)
-	q.Set("api_key", c.apiKey)
-	u.RawQuery = q.Encode()
-
-	var payload struct {
-		Title       string `json:"title"`
-		DurationMin string `json:"duration_min"`
-		DurationSec int    `json:"duration_sec"`
-		Thumbnail   string `json:"thumbnail"`
-		VidID       string `json:"vidid"`
-		Link        string `json:"link"`
-	}
-	if err := c.getJSON(ctx, u.String(), &payload); err != nil {
-		return nil, err
-	}
-	if payload.VidID == "" && payload.Title == "" {
-		return nil, errors.New("ritesh details returned empty payload")
-	}
-	durText := payload.DurationMin
-	if durText == "" && payload.DurationSec > 0 {
-		durText = FormatDuration(payload.DurationSec)
-	}
-	return &Track{
-		ID:           payload.VidID,
-		Title:        payload.Title,
-		DurationSec:  payload.DurationSec,
-		DurationText: durText,
-		Thumbnail:    payload.Thumbnail,
-		URL:          payload.Link,
-		Source:       "ritesh",
-		Platform:     "youtube",
-	}, nil
-}
-
-// Playlist calls GET /playlist?link={playlist_url_or_id}&limit={limit}&api_key={api_key}.
-func (c *RiteshClient) Playlist(ctx context.Context, linkOrID string, limit int) ([]Track, error) {
-	if !c.Enabled() {
-		return nil, errors.New("ritesh API key not configured")
-	}
-	if err := c.cooldown.check("ritesh"); err != nil {
-		return nil, err
-	}
-	if limit <= 0 {
-		limit = 20
-	}
-
-	u, err := url.Parse(c.baseURL + "/playlist")
-	if err != nil {
-		return nil, err
-	}
-	q := u.Query()
-	q.Set("link", linkOrID)
-	q.Set("limit", strconv.Itoa(limit))
-	q.Set("api_key", c.apiKey)
-	u.RawQuery = q.Encode()
-
-	var payload struct {
-		Videos []struct {
-			VidID       string          `json:"vidid"`
-			Title       string          `json:"title"`
-			Artist      string          `json:"artist"`
-			Author      string          `json:"author"`
-			Channel     json.RawMessage `json:"channel"`
-			DurationMin string          `json:"duration_min"`
-			DurationSec int             `json:"duration_sec"`
-			Thumbnail   string          `json:"thumbnail"`
-		} `json:"videos"`
-	}
-	if err := c.getJSON(ctx, u.String(), &payload); err != nil {
-		return nil, err
-	}
-	if len(payload.Videos) == 0 {
-		return nil, errors.New("ritesh playlist returned no tracks")
-	}
-	tracks := make([]Track, 0, len(payload.Videos))
-	for _, v := range payload.Videos {
-		durText := v.DurationMin
-		if durText == "" {
-			durText = FormatDuration(v.DurationSec)
-		}
-		tracks = append(tracks, Track{
-			ID:           v.VidID,
-			Title:        v.Title,
-			Artist:       extractRiteshChannelName(v.Channel, v.Author, v.Artist),
-			DurationSec:  v.DurationSec,
-			DurationText: durText,
-			Thumbnail:    v.Thumbnail,
-			URL:          "https://www.youtube.com/watch?v=" + v.VidID,
-			Source:       "ritesh",
-			Platform:     "youtube",
-		})
-	}
-	return tracks, nil
-}
-
-func extractRiteshChannelName(raw json.RawMessage, author, artist string) string {
-	for _, candidate := range []string{artist, author} {
-		if s := strings.TrimSpace(candidate); s != "" {
-			return s
-		}
-	}
-	if len(raw) == 0 {
-		return ""
-	}
-	var asStr string
-	if err := json.Unmarshal(raw, &asStr); err == nil && strings.TrimSpace(asStr) != "" {
-		return strings.TrimSpace(asStr)
-	}
-	var asObj struct {
-		Name string `json:"name"`
-	}
-	if err := json.Unmarshal(raw, &asObj); err == nil && strings.TrimSpace(asObj.Name) != "" {
-		return strings.TrimSpace(asObj.Name)
-	}
-	return ""
-}
-
-// ExtractPlatform calls GET /api/platform/extract?url={platform_url}&api_key={api_key}.
-func (c *RiteshClient) ExtractPlatform(ctx context.Context, targetURL string) (*Track, error) {
-	if !c.Enabled() {
-		return nil, errors.New("ritesh API key not configured")
-	}
-	if err := c.cooldown.check("ritesh"); err != nil {
-		return nil, err
-	}
-
-	u, err := url.Parse(c.baseURL + "/api/platform/extract")
-	if err != nil {
-		return nil, err
-	}
-	q := u.Query()
-	q.Set("url", targetURL)
-	q.Set("api_key", c.apiKey)
-	u.RawQuery = q.Encode()
-
-	var payload struct {
-		Success     bool   `json:"success"`
-		Platform    string `json:"platform"`
-		ID          string `json:"id"`
-		Title       string `json:"title"`
-		Thumbnail   string `json:"thumbnail"`
-		Duration    int    `json:"duration"`
-		MediaType   string `json:"media_type"`
-		DownloadURL string `json:"download_url"`
-	}
-	if err := c.getJSON(ctx, u.String(), &payload); err != nil {
-		return nil, err
-	}
-	if !payload.Success || payload.DownloadURL == "" {
-		return nil, errors.New("ritesh platform extract returned unsuccessful response")
-	}
-	dlURL := payload.DownloadURL
-	if strings.HasPrefix(dlURL, "/") {
-		dlURL = c.baseURL + dlURL
-		if !strings.Contains(dlURL, "api_key=") {
-			sep := "?"
-			if strings.Contains(dlURL, "?") {
-				sep = "&"
-			}
-			dlURL += sep + "api_key=" + url.QueryEscape(c.apiKey)
-		}
-	}
-	return &Track{
-		ID:           payload.ID,
-		Title:        payload.Title,
-		DurationSec:  payload.Duration,
-		DurationText: FormatDuration(payload.Duration),
-		Thumbnail:    payload.Thumbnail,
-		URL:          targetURL,
-		DirectURL:    dlURL,
-		Source:       "ritesh",
-		Platform:     payload.Platform,
-		IsVideo:      strings.EqualFold(payload.MediaType, "video"),
-	}, nil
-}
-
-// DownloadURL builds Ritesh's documented GET /download URL.
-func (c *RiteshClient) DownloadURL(query string, isVideo bool) string {
-	u, _ := url.Parse(c.baseURL + "/download")
-	q := u.Query()
-	q.Set("query", query)
-	if isVideo {
-		q.Set("dl_type", "video")
-		q.Set("quality", "360")
-	} else {
-		q.Set("dl_type", "audio")
-	}
-	q.Set("api_key", c.apiKey)
-	u.RawQuery = q.Encode()
-	return u.String()
-}
-
-// MusicBotPlayURL builds Ritesh's documented GET /api/musicbot/play/{vidid}?api_key={api_key}.
-func (c *RiteshClient) MusicBotPlayURL(vidID string) string {
-	return fmt.Sprintf("%s/api/musicbot/play/%s?api_key=%s", c.baseURL, url.PathEscape(vidID), url.QueryEscape(c.apiKey))
-}
-
-// DownloadToFile streams media from Ritesh API directly to destDir.
-func (c *RiteshClient) DownloadToFile(ctx context.Context, track *Track, isVideo bool, destDir string) (string, error) {
-	if !c.Enabled() {
-		return "", errors.New("ritesh API key not configured")
-	}
-	if err := c.cooldown.check("ritesh"); err != nil {
-		return "", err
-	}
-	if track == nil {
-		return "", errors.New("nil track")
-	}
-
-	ext := ".mp3"
-	if isVideo {
-		ext = ".mp4"
-	}
-	fileID := sanitizeFilename(track.ID)
-	if fileID == "" {
-		fileID = fmt.Sprintf("track_%d", time.Now().UnixNano())
-	}
-	destPath := filepath.Join(destDir, fileID+ext)
-
-	candidates := make([]string, 0, 3)
-	if track.DirectURL != "" {
-		candidates = append(candidates, track.DirectURL)
-	}
-	if !isVideo && track.ID != "" && ytIDRegex.MatchString(track.ID) {
-		candidates = append(candidates, c.MusicBotPlayURL(track.ID))
-	}
-	query := track.ID
-	if query == "" {
-		query = track.URL
-	}
-	if query == "" {
-		query = track.Title
-	}
-	candidates = append(candidates, c.DownloadURL(query, isVideo))
-
-	return downloadFromCandidates(ctx, c.downloadClient, candidates, destPath, "ritesh", &c.cooldown)
-}
-
-func (c *RiteshClient) getJSON(ctx context.Context, endpoint string, dst any) error {
-	body, err := fetchAPIBody(ctx, c.httpClient, endpoint, "ritesh", &c.cooldown)
-	if err != nil {
-		return err
-	}
-	return json.Unmarshal(body, dst)
-}
-
-// YukiClient integrates the documented Yuki Music API endpoints:
-// - Primary stream: https://music.yukiapi.site/stream/{VIDEO_ID}?key={YOUR_KEY}&type=audio|video
-// - Backup stream:  https://play.yukiapi.site/stream/{VIDEO_ID}?key={YOUR_KEY}&type=audio
-// - Search:         https://music.yukiapi.site/api/search?q={QUERY}&key={YOUR_KEY}
-// - Lyrics:         https://music.yukiapi.site/lyrics?title={TITLE}&artist={ARTIST}&key={YOUR_KEY} (or ?q={QUERY})
-// - Info:           https://music.yukiapi.site/info/{VIDEO_ID}?key={YOUR_KEY}
-type YukiClient struct {
+// AnayaClient integrates the self-hosted ANAYA Music API with optional backup base URL failover:
+//   - Health:           GET /health
+//   - Search:           GET /api/search?q={QUERY}&limit={LIMIT}&api_key={KEY}
+//   - Info / Details:   GET /info/{VIDID}?api_key={KEY} or GET /details?link={LINK}&api_key={KEY}
+//   - Playlist:         GET /playlist?link={LINK}&limit={LIMIT}&api_key={KEY}
+//   - Platform extract: GET /api/platform/extract?url={URL}&api_key={KEY}
+//   - Lyrics:           GET /lyrics?title={TITLE}&artist={ARTIST}&api_key={KEY} (or ?q={QUERY})
+//   - Stream / Play:    GET /stream/{VIDID}?type=audio|video&quality=360&api_key={KEY}
+//     and GET /api/musicbot/play/{VIDID}?api_key={KEY}
+//   - Download fallback:GET /download?query={QUERY}&dl_type=audio|video&api_key={KEY}
+type AnayaClient struct {
 	primaryURL     string
 	backupURL      string
 	apiKey         string
@@ -421,35 +40,38 @@ type YukiClient struct {
 	cooldown       cooldownTracker
 }
 
-// NewYukiClient initializes a Yuki Music API client with pooled keep-alive transport.
-func NewYukiClient(primaryURL, backupURL, apiKey string, httpTimeout, downloadTimeout time.Duration) *YukiClient {
-	return &YukiClient{
-		primaryURL:     strings.TrimRight(primaryURL, "/"),
-		backupURL:      strings.TrimRight(backupURL, "/"),
+// NewAnayaClient initializes an ANAYA Music API client with dedicated timeouts and pooled keep-alive transport.
+func NewAnayaClient(primaryURL, backupURL, apiKey string, httpTimeout, downloadTimeout time.Duration) *AnayaClient {
+	return &AnayaClient{
+		primaryURL:     strings.TrimRight(strings.TrimSpace(primaryURL), "/"),
+		backupURL:      strings.TrimRight(strings.TrimSpace(backupURL), "/"),
 		apiKey:         strings.TrimSpace(apiKey),
 		httpClient:     newMusicHTTPClient(httpTimeout),
 		downloadClient: newMusicHTTPClient(downloadTimeout),
 	}
 }
 
-// Enabled reports whether Yuki primary URL and API key are configured.
-func (c *YukiClient) Enabled() bool {
+// Enabled reports whether the ANAYA API primary base URL and API key are configured.
+func (c *AnayaClient) Enabled() bool {
 	return c != nil && c.primaryURL != "" && c.apiKey != ""
 }
 
-func (c *YukiClient) baseURLs() []string {
+func (c *AnayaClient) baseURLs() []string {
+	if c == nil || c.primaryURL == "" {
+		return nil
+	}
 	if c.backupURL != "" && c.backupURL != c.primaryURL {
 		return []string{c.primaryURL, c.backupURL}
 	}
 	return []string{c.primaryURL}
 }
 
-// Health verifies Yuki API availability across primary and backup base URLs.
-func (c *YukiClient) Health(ctx context.Context) error {
+// Health verifies ANAYA API availability across primary and backup base URLs.
+func (c *AnayaClient) Health(ctx context.Context) error {
 	if !c.Enabled() {
-		return errors.New("yuki API key not configured")
+		return errors.New("anaya API base URL or key not configured")
 	}
-	if err := c.cooldown.check("yuki"); err != nil {
+	if err := c.cooldown.check("anaya"); err != nil {
 		return err
 	}
 
@@ -468,7 +90,7 @@ func (c *YukiClient) Health(ctx context.Context) error {
 	return lastErr
 }
 
-func (c *YukiClient) healthOne(ctx context.Context, base string) error {
+func (c *AnayaClient) healthOne(ctx context.Context, base string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/health", nil)
 	if err != nil {
 		return err
@@ -487,45 +109,45 @@ func (c *YukiClient) healthOne(ctx context.Context, base string) error {
 	if resp.StatusCode == http.StatusTooManyRequests {
 		retry := parseRetryAfter(resp.Header.Get("Retry-After"))
 		c.cooldown.mark(retry)
-		return &RateLimitError{Provider: "yuki", RetryAfter: retry}
+		return &RateLimitError{Provider: "anaya", RetryAfter: retry}
 	}
 	if resp.StatusCode != http.StatusNotFound {
-		return fmt.Errorf("yuki health status %d", resp.StatusCode)
+		return fmt.Errorf("anaya health status %d", resp.StatusCode)
 	}
 
-	// Some Yuki deployments do not expose /health; verify /api/search responds normally.
 	u, err := url.Parse(base + "/api/search")
 	if err != nil {
 		return err
 	}
 	q := u.Query()
 	q.Set("q", "music")
-	q.Set("key", c.apiKey)
+	q.Set("api_key", c.apiKey)
 	u.RawQuery = q.Encode()
-	_, err = fetchAPIBody(ctx, c.httpClient, u.String(), "yuki", &c.cooldown)
+	_, err = fetchAPIBody(ctx, c.httpClient, u.String(), "anaya", &c.cooldown)
 	return err
 }
 
-// Search calls GET /api/search?q={QUERY}&key={YOUR_KEY} with backup base URL failover.
-func (c *YukiClient) Search(ctx context.Context, query string, limit int) ([]Track, error) {
+// Search calls GET /api/search?q={query}&limit={limit}&api_key={key} with backup base URL failover.
+func (c *AnayaClient) Search(ctx context.Context, query string, limit int) ([]Track, error) {
 	if !c.Enabled() {
-		return nil, errors.New("yuki API key not configured")
+		return nil, errors.New("anaya API key not configured")
 	}
-	if err := c.cooldown.check("yuki"); err != nil {
+	if err := c.cooldown.check("anaya"); err != nil {
 		return nil, err
 	}
-	if limit <= 0 {
+	if limit <= 0 || limit > 20 {
 		limit = 5
 	}
 
 	q := url.Values{}
 	q.Set("q", query)
-	rawBytes, err := c.getBytesWithFailover(ctx, "/api/search", q)
+	q.Set("limit", strconv.Itoa(limit))
+	_, rawBytes, err := c.getBytesWithFailover(ctx, "/api/search", q)
 	if err != nil {
 		return nil, err
 	}
 
-	tracks, err := parseYukiSearchPayload(rawBytes)
+	tracks, err := parseAnayaTrackList(rawBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -535,47 +157,140 @@ func (c *YukiClient) Search(ctx context.Context, query string, limit int) ([]Tra
 	return tracks, nil
 }
 
-// Info calls GET /info/{VIDEO_ID}?key={YOUR_KEY} with backup base URL failover.
-func (c *YukiClient) Info(ctx context.Context, videoID string) (*Track, error) {
+// Details resolves single-track metadata via GET /info/{vidid} (when vidID is known)
+// or GET /details?link={linkOrID} with backup base URL failover.
+func (c *AnayaClient) Details(ctx context.Context, linkOrID string) (*Track, error) {
 	if !c.Enabled() {
-		return nil, errors.New("yuki API key not configured")
+		return nil, errors.New("anaya API key not configured")
 	}
-	if err := c.cooldown.check("yuki"); err != nil {
+	if err := c.cooldown.check("anaya"); err != nil {
 		return nil, err
 	}
 
-	rawBytes, err := c.getBytesWithFailover(ctx, "/info/"+url.PathEscape(videoID), nil)
+	path := "/details"
+	var params url.Values
+	vidID := ExtractYouTubeID(linkOrID)
+	if vidID != "" {
+		path = "/info/" + url.PathEscape(vidID)
+	} else {
+		params = url.Values{}
+		params.Set("link", linkOrID)
+	}
+
+	_, rawBytes, err := c.getBytesWithFailover(ctx, path, params)
 	if err != nil {
 		return nil, err
 	}
 
 	var obj map[string]any
 	if err := json.Unmarshal(rawBytes, &obj); err != nil {
-		return nil, fmt.Errorf("yuki info decode: %w", err)
+		return nil, fmt.Errorf("anaya details decode: %w", err)
 	}
 	if dataMap, ok := obj["data"].(map[string]any); ok {
 		obj = dataMap
 	}
-	tr := mapToYukiTrack(obj)
+	tr := mapToAnayaTrack(obj)
 	if tr.ID == "" {
-		tr.ID = videoID
+		tr.ID = vidID
 	}
 	if tr.URL == "" && tr.ID != "" {
 		tr.URL = "https://www.youtube.com/watch?v=" + tr.ID
 	}
+	if tr.Title == "" && tr.ID == "" {
+		return nil, errors.New("anaya details returned empty payload")
+	}
 	if tr.Title == "" {
-		return nil, errors.New("yuki info returned empty title")
+		return nil, errors.New("anaya details returned empty title")
 	}
 	return &tr, nil
 }
 
-// Lyrics calls GET /lyrics?title={TITLE}&artist={ARTIST}&key={YOUR_KEY} or ?q={QUERY}&key={YOUR_KEY}
-// with backup base URL failover.
-func (c *YukiClient) Lyrics(ctx context.Context, query, title, artist string) (*LyricsResult, error) {
+// Playlist calls GET /playlist?link={playlist_url_or_id}&limit={limit}&api_key={key}.
+func (c *AnayaClient) Playlist(ctx context.Context, linkOrID string, limit int) ([]Track, error) {
 	if !c.Enabled() {
-		return nil, errors.New("yuki API key not configured")
+		return nil, errors.New("anaya API key not configured")
 	}
-	if err := c.cooldown.check("yuki"); err != nil {
+	if err := c.cooldown.check("anaya"); err != nil {
+		return nil, err
+	}
+	if limit <= 0 {
+		limit = 20
+	}
+
+	q := url.Values{}
+	q.Set("link", linkOrID)
+	q.Set("limit", strconv.Itoa(limit))
+	_, rawBytes, err := c.getBytesWithFailover(ctx, "/playlist", q)
+	if err != nil {
+		return nil, err
+	}
+	return parseAnayaTrackList(rawBytes)
+}
+
+// ExtractPlatform calls GET /api/platform/extract?url={platform_url}&api_key={key}.
+func (c *AnayaClient) ExtractPlatform(ctx context.Context, targetURL string) (*Track, error) {
+	if !c.Enabled() {
+		return nil, errors.New("anaya API key not configured")
+	}
+	if err := c.cooldown.check("anaya"); err != nil {
+		return nil, err
+	}
+
+	q := url.Values{}
+	q.Set("url", targetURL)
+	base, rawBytes, err := c.getBytesWithFailover(ctx, "/api/platform/extract", q)
+	if err != nil {
+		return nil, err
+	}
+
+	var payload struct {
+		Success     bool   `json:"success"`
+		Platform    string `json:"platform"`
+		ID          string `json:"id"`
+		Title       string `json:"title"`
+		Thumbnail   string `json:"thumbnail"`
+		Duration    int    `json:"duration"`
+		MediaType   string `json:"media_type"`
+		DownloadURL string `json:"download_url"`
+	}
+	if err := json.Unmarshal(rawBytes, &payload); err != nil {
+		return nil, fmt.Errorf("anaya platform extract decode: %w", err)
+	}
+	if !payload.Success || payload.DownloadURL == "" {
+		return nil, errors.New("anaya platform extract returned unsuccessful response")
+	}
+	dlURL := payload.DownloadURL
+	if strings.HasPrefix(dlURL, "/") {
+		dlURL = strings.TrimRight(base, "/") + dlURL
+		if !strings.Contains(dlURL, "api_key=") && !strings.Contains(dlURL, "key=") {
+			sep := "?"
+			if strings.Contains(dlURL, "?") {
+				sep = "&"
+			}
+			dlURL += sep + "api_key=" + url.QueryEscape(c.apiKey)
+		}
+	}
+	return &Track{
+		ID:           payload.ID,
+		Title:        payload.Title,
+		DurationSec:  payload.Duration,
+		DurationText: FormatDuration(payload.Duration),
+		Thumbnail:    payload.Thumbnail,
+		URL:          targetURL,
+		DirectURL:    dlURL,
+		Source:       "anaya",
+		Platform:     payload.Platform,
+		IsVideo:      strings.EqualFold(payload.MediaType, "video"),
+	}, nil
+}
+
+// Lyrics calls GET /lyrics?title={TITLE}&artist={ARTIST}&api_key={KEY} or ?q={QUERY}&api_key={KEY}
+// with backup base URL failover.
+func (c *AnayaClient) Lyrics(ctx context.Context, query, title, artist string) (*LyricsResult, error) {
+	if !c.Enabled() {
+		return nil, errors.New("anaya API key not configured")
+	}
+	if err := c.cooldown.check("anaya"); err != nil {
 		return nil, err
 	}
 
@@ -589,14 +304,14 @@ func (c *YukiClient) Lyrics(ctx context.Context, query, title, artist string) (*
 		q.Set("q", query)
 	}
 
-	rawBytes, err := c.getBytesWithFailover(ctx, "/lyrics", q)
+	_, rawBytes, err := c.getBytesWithFailover(ctx, "/lyrics", q)
 	if err != nil {
 		return nil, err
 	}
 
 	var obj map[string]any
 	if err := json.Unmarshal(rawBytes, &obj); err != nil {
-		return nil, fmt.Errorf("yuki lyrics decode: %w", err)
+		return nil, fmt.Errorf("anaya lyrics decode: %w", err)
 	}
 	if dataMap, ok := obj["data"].(map[string]any); ok {
 		obj = dataMap
@@ -626,22 +341,14 @@ func (c *YukiClient) Lyrics(ctx context.Context, query, title, artist string) (*
 	}, nil
 }
 
-// PrimaryStreamURL builds https://music.yukiapi.site/stream/{VIDEO_ID}?key={KEY}&type=audio|video.
-func (c *YukiClient) PrimaryStreamURL(videoID string, isVideo bool, itag string) string {
-	return buildYukiStreamURL(c.primaryURL, videoID, c.apiKey, isVideo, itag)
-}
-
-// BackupAudioStreamURL builds https://play.yukiapi.site/stream/{VIDEO_ID}?key={KEY}&type=audio.
-func (c *YukiClient) BackupAudioStreamURL(videoID, itag string) string {
-	return buildYukiStreamURL(c.backupURL, videoID, c.apiKey, false, itag)
-}
-
-func buildYukiStreamURL(base, videoID, apiKey string, isVideo bool, itag string) string {
+// StreamURL builds {base}/stream/{videoID}?api_key={key}&type=audio|video (and quality=360 for video).
+func (c *AnayaClient) StreamURL(base, videoID string, isVideo bool, itag string) string {
 	u, _ := url.Parse(fmt.Sprintf("%s/stream/%s", strings.TrimRight(base, "/"), url.PathEscape(videoID)))
 	q := u.Query()
-	q.Set("key", apiKey)
+	q.Set("api_key", c.apiKey)
 	if isVideo {
 		q.Set("type", "video")
+		q.Set("quality", "360")
 	} else {
 		q.Set("type", "audio")
 	}
@@ -652,16 +359,37 @@ func buildYukiStreamURL(base, videoID, apiKey string, isVideo bool, itag string)
 	return u.String()
 }
 
-// DownloadToFile downloads audio or video from Yuki primary stream, failing over to play.yukiapi.site for audio.
-func (c *YukiClient) DownloadToFile(ctx context.Context, track *Track, isVideo bool, destDir string) (string, error) {
-	if !c.Enabled() {
-		return "", errors.New("yuki API key not configured")
+// MusicBotPlayURL builds {base}/api/musicbot/play/{vidid}?api_key={api_key}.
+func (c *AnayaClient) MusicBotPlayURL(base, vidID string) string {
+	return fmt.Sprintf("%s/api/musicbot/play/%s?api_key=%s", strings.TrimRight(base, "/"), url.PathEscape(vidID), url.QueryEscape(c.apiKey))
+}
+
+// DownloadURL builds {base}/download?query={query}&dl_type=audio|video&api_key={api_key}.
+func (c *AnayaClient) DownloadURL(base, query string, isVideo bool) string {
+	u, _ := url.Parse(strings.TrimRight(base, "/") + "/download")
+	q := u.Query()
+	q.Set("query", query)
+	if isVideo {
+		q.Set("dl_type", "video")
+		q.Set("quality", "360")
+	} else {
+		q.Set("dl_type", "audio")
 	}
-	if err := c.cooldown.check("yuki"); err != nil {
+	q.Set("api_key", c.apiKey)
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+// DownloadToFile streams audio or video from ANAYA API (with backup base failover) into destDir.
+func (c *AnayaClient) DownloadToFile(ctx context.Context, track *Track, isVideo bool, destDir string) (string, error) {
+	if !c.Enabled() {
+		return "", errors.New("anaya API key not configured")
+	}
+	if err := c.cooldown.check("anaya"); err != nil {
 		return "", err
 	}
-	if track == nil || track.ID == "" {
-		return "", errors.New("yuki stream requires a video ID")
+	if track == nil {
+		return "", errors.New("nil track")
 	}
 
 	ext := ".mp3"
@@ -669,17 +397,38 @@ func (c *YukiClient) DownloadToFile(ctx context.Context, track *Track, isVideo b
 		ext = ".mp4"
 	}
 	fileID := sanitizeFilename(track.ID)
-	destPath := filepath.Join(destDir, fileID+"_yuki"+ext)
+	if fileID == "" {
+		fileID = fmt.Sprintf("track_%d", time.Now().UnixNano())
+	}
+	destPath := filepath.Join(destDir, fileID+ext)
 
-	endpoints := []string{c.PrimaryStreamURL(track.ID, isVideo, "")}
-	if !isVideo && c.backupURL != "" {
-		endpoints = append(endpoints, c.BackupAudioStreamURL(track.ID, ""))
+	candidates := make([]string, 0, 6)
+	if track.DirectURL != "" {
+		candidates = append(candidates, track.DirectURL)
+	}
+	query := track.ID
+	if query == "" {
+		query = track.URL
+	}
+	if query == "" {
+		query = track.Title
+	}
+	for _, base := range c.baseURLs() {
+		if track.ID != "" {
+			candidates = append(candidates, c.StreamURL(base, track.ID, isVideo, ""))
+			if !isVideo {
+				candidates = append(candidates, c.MusicBotPlayURL(base, track.ID))
+			}
+		}
+		if query != "" {
+			candidates = append(candidates, c.DownloadURL(base, query, isVideo))
+		}
 	}
 
-	return downloadFromCandidates(ctx, c.downloadClient, endpoints, destPath, "yuki", &c.cooldown)
+	return downloadFromCandidates(ctx, c.downloadClient, candidates, destPath, "anaya", &c.cooldown)
 }
 
-func (c *YukiClient) getBytesWithFailover(ctx context.Context, path string, params url.Values) ([]byte, error) {
+func (c *AnayaClient) getBytesWithFailover(ctx context.Context, path string, params url.Values) (string, []byte, error) {
 	var lastErr error
 	for _, base := range c.baseURLs() {
 		u, err := url.Parse(base + path)
@@ -693,33 +442,36 @@ func (c *YukiClient) getBytesWithFailover(ctx context.Context, path string, para
 				q.Add(k, v)
 			}
 		}
-		q.Set("key", c.apiKey)
+		q.Set("api_key", c.apiKey)
 		u.RawQuery = q.Encode()
 
-		body, err := fetchAPIBody(ctx, c.httpClient, u.String(), "yuki", &c.cooldown)
+		body, err := fetchAPIBody(ctx, c.httpClient, u.String(), "anaya", &c.cooldown)
 		if err == nil {
-			return body, nil
+			return base, body, nil
 		}
 		lastErr = err
 		var rl *RateLimitError
 		if errors.As(err, &rl) {
-			return nil, err
+			return "", nil, err
 		}
 	}
-	return nil, lastErr
+	if lastErr == nil {
+		return "", nil, errors.New("anaya API base URL not configured")
+	}
+	return "", nil, lastErr
 }
 
-func parseYukiSearchPayload(raw []byte) ([]Track, error) {
+func parseAnayaTrackList(raw []byte) ([]Track, error) {
 	var arr []map[string]any
 	if err := json.Unmarshal(raw, &arr); err == nil {
-		return mapsToYukiTracks(arr)
+		return mapsToAnayaTracks(arr)
 	}
 
 	var obj map[string]any
 	if err := json.Unmarshal(raw, &obj); err != nil {
-		return nil, fmt.Errorf("yuki search decode: %w", err)
+		return nil, fmt.Errorf("anaya track list decode: %w", err)
 	}
-	for _, key := range []string{"results", "result", "tracks", "items", "data", "videos"} {
+	for _, key := range []string{"results", "result", "videos", "tracks", "items", "data"} {
 		if rawList, ok := obj[key].([]any); ok {
 			maps := make([]map[string]any, 0, len(rawList))
 			for _, elem := range rawList {
@@ -727,29 +479,29 @@ func parseYukiSearchPayload(raw []byte) ([]Track, error) {
 					maps = append(maps, m)
 				}
 			}
-			return mapsToYukiTracks(maps)
+			return mapsToAnayaTracks(maps)
 		}
 	}
-	return nil, errors.New("yuki search returned empty results")
+	return nil, errors.New("anaya API returned empty results")
 }
 
-func mapsToYukiTracks(items []map[string]any) ([]Track, error) {
+func mapsToAnayaTracks(items []map[string]any) ([]Track, error) {
 	tracks := make([]Track, 0, len(items))
 	for _, item := range items {
-		tr := mapToYukiTrack(item)
+		tr := mapToAnayaTrack(item)
 		if tr.ID == "" && tr.Title == "" {
 			continue
 		}
 		tracks = append(tracks, tr)
 	}
 	if len(tracks) == 0 {
-		return nil, errors.New("yuki search returned no valid tracks")
+		return nil, errors.New("anaya API returned no valid tracks")
 	}
 	return tracks, nil
 }
 
-func mapToYukiTrack(m map[string]any) Track {
-	id := firstString(m, "id", "video_id", "videoId", "vidid")
+func mapToAnayaTrack(m map[string]any) Track {
+	id := firstString(m, "id", "vidid", "video_id", "videoId")
 	title := firstString(m, "title", "name")
 	artist := firstString(m, "artist", "channel", "author", "uploader")
 	if artist == "" {
@@ -808,7 +560,7 @@ func mapToYukiTrack(m map[string]any) Track {
 		DurationText: durText,
 		Thumbnail:    thumb,
 		URL:          link,
-		Source:       "yuki",
+		Source:       "anaya",
 		Platform:     "youtube",
 	}
 }
@@ -852,70 +604,19 @@ func firstInt(m map[string]any, keys ...string) int {
 
 var ytIDRegex = regexp.MustCompile(`^[A-Za-z0-9_-]{11}$`)
 
-// Service orchestrates Ritesh API and Yuki API concurrently (fastest valid response wins)
-// with TTL caching, in-flight deduplication, and bounded download concurrency.
+// Service orchestrates the self-hosted ANAYA Music API with TTL caching,
+// in-flight deduplication, and bounded download concurrency.
 type Service struct {
-	ritesh      *RiteshClient
-	yuki        *YukiClient
+	anaya       *AnayaClient
 	cache       *Cache
 	downloadDir string
 	sem         chan struct{}
 	logger      *slog.Logger
 }
 
-type providerAttempt[T any] struct {
-	name string
-	fn   func(context.Context) (T, error)
-}
-
-type raceResult[T any] struct {
-	name string
-	val  T
-	err  error
-}
-
-// raceFirst runs all provider attempts concurrently and returns the first valid result,
-// cancelling slower providers immediately. Returns an aggregated error only if every provider fails.
-func raceFirst[T any](ctx context.Context, attempts []providerAttempt[T]) (T, error) {
-	var zero T
-	if len(attempts) == 0 {
-		return zero, errors.New("no music API configured")
-	}
-	if len(attempts) == 1 {
-		val, err := attempts[0].fn(ctx)
-		if err != nil {
-			return zero, fmt.Errorf("%s: %w", attempts[0].name, err)
-		}
-		return val, nil
-	}
-
-	raceCtx, raceCancel := context.WithCancel(ctx)
-	ch := make(chan raceResult[T], len(attempts))
-	for _, att := range attempts {
-		a := att
-		go func() {
-			v, err := a.fn(raceCtx)
-			ch <- raceResult[T]{name: a.name, val: v, err: err}
-		}()
-	}
-
-	var errs []string
-	for i := 0; i < len(attempts); i++ {
-		r := <-ch
-		if r.err == nil {
-			raceCancel()
-			return r.val, nil
-		}
-		errs = append(errs, r.name+": "+r.err.Error())
-	}
-	raceCancel()
-	return zero, errors.New(strings.Join(errs, "; "))
-}
-
-// NewService constructs a unified music provider service.
+// NewService constructs a unified ANAYA music provider service.
 func NewService(
-	ritesh *RiteshClient,
-	yuki *YukiClient,
+	anaya *AnayaClient,
 	cache *Cache,
 	downloadDir string,
 	maxConcurrentDownloads int,
@@ -928,8 +629,7 @@ func NewService(
 		logger = slog.Default()
 	}
 	return &Service{
-		ritesh:      ritesh,
-		yuki:        yuki,
+		anaya:       anaya,
 		cache:       cache,
 		downloadDir: downloadDir,
 		sem:         make(chan struct{}, maxConcurrentDownloads),
@@ -937,8 +637,7 @@ func NewService(
 	}
 }
 
-// ResolveQuery resolves a song query, YouTube URL, YouTube playlist URL, or external social URL.
-// Search and download race Ritesh and Yuki concurrently: whichever API answers first wins.
+// ResolveQuery resolves a song query, YouTube URL, YouTube playlist URL, or external social URL via ANAYA API.
 func (s *Service) ResolveQuery(ctx context.Context, query string, isVideo bool) ([]Track, error) {
 	query = strings.TrimSpace(query)
 	if query == "" {
@@ -949,14 +648,15 @@ func (s *Service) ResolveQuery(ctx context.Context, query string, isVideo bool) 
 	if cached, ok := s.cache.GetSearch(cacheKey); ok {
 		return cached, nil
 	}
+	if !s.anaya.Enabled() {
+		return nil, errors.New("ANAYA_API_BASE or ANAYA_API_KEY is not configured")
+	}
 
 	var errs []string
 
-	// Handle playlist URLs via Ritesh /playlist
-	if isPlaylistURL(query) && s.ritesh.Enabled() {
-		rCtx, rCancel := primarySubContext(ctx, s.yuki.Enabled(), 10*time.Second)
-		tracks, err := s.ritesh.Playlist(rCtx, query, 20)
-		rCancel()
+	// Handle playlist URLs via /playlist
+	if isPlaylistURL(query) {
+		tracks, err := s.anaya.Playlist(ctx, query, 20)
 		if err == nil && len(tracks) > 0 {
 			for i := range tracks {
 				tracks[i].IsVideo = isVideo
@@ -965,15 +665,13 @@ func (s *Service) ResolveQuery(ctx context.Context, query string, isVideo bool) 
 			return tracks, nil
 		}
 		if err != nil {
-			errs = append(errs, "ritesh playlist: "+err.Error())
+			errs = append(errs, "anaya playlist: "+err.Error())
 		}
 	}
 
-	// Handle non-YouTube external URLs (Instagram, Spotify, SoundCloud, etc.) via Ritesh /api/platform/extract
-	if isHTTPURL(query) && ExtractYouTubeID(query) == "" && s.ritesh.Enabled() {
-		rCtx, rCancel := primarySubContext(ctx, s.yuki.Enabled(), 10*time.Second)
-		tr, err := s.ritesh.ExtractPlatform(rCtx, query)
-		rCancel()
+	// Handle non-YouTube external URLs (Instagram, Spotify, SoundCloud, etc.) via /api/platform/extract
+	if isHTTPURL(query) && ExtractYouTubeID(query) == "" {
+		tr, err := s.anaya.ExtractPlatform(ctx, query)
 		if err == nil && tr != nil {
 			if isVideo {
 				tr.IsVideo = true
@@ -983,7 +681,7 @@ func (s *Service) ResolveQuery(ctx context.Context, query string, isVideo bool) 
 			return res, nil
 		}
 		if err != nil {
-			errs = append(errs, "ritesh extract: "+err.Error())
+			errs = append(errs, "anaya extract: "+err.Error())
 		}
 	}
 
@@ -999,7 +697,6 @@ func (s *Service) ResolveQuery(ctx context.Context, query string, isVideo bool) 
 		}
 	}
 
-	// Race Ritesh Search and Yuki Search concurrently — whichever responds first wins.
 	if tracks, err := s.Search(ctx, query, 5); err == nil && len(tracks) > 0 {
 		for i := range tracks {
 			tracks[i].IsVideo = isVideo
@@ -1012,12 +709,12 @@ func (s *Service) ResolveQuery(ctx context.Context, query string, isVideo bool) 
 	}
 
 	if len(errs) == 0 {
-		return nil, errors.New("neither RITESH_API_KEY nor YUKI_API_KEY is configured")
+		return nil, errors.New("ANAYA_API_BASE or ANAYA_API_KEY is not configured")
 	}
 	return nil, errors.New(strings.Join(errs, "; "))
 }
 
-// GetTrackDetails resolves metadata for a single video ID or URL, racing Ritesh and Yuki concurrently.
+// GetTrackDetails resolves metadata for a single video ID or URL via ANAYA API.
 func (s *Service) GetTrackDetails(ctx context.Context, idOrURL string) (*Track, error) {
 	vidID := ExtractYouTubeID(idOrURL)
 	cacheKey := idOrURL
@@ -1027,77 +724,30 @@ func (s *Service) GetTrackDetails(ctx context.Context, idOrURL string) (*Track, 
 	if cached, ok := s.cache.GetTrack(cacheKey); ok {
 		return cached, nil
 	}
-
-	var attempts []providerAttempt[*Track]
-	if s.ritesh.Enabled() {
-		attempts = append(attempts, providerAttempt[*Track]{
-			name: "ritesh details",
-			fn: func(c context.Context) (*Track, error) {
-				tr, err := s.ritesh.Details(c, idOrURL)
-				if err == nil && tr == nil {
-					return nil, errors.New("empty details")
-				}
-				return tr, err
-			},
-		})
-	}
-	if s.yuki.Enabled() && vidID != "" {
-		attempts = append(attempts, providerAttempt[*Track]{
-			name: "yuki info",
-			fn: func(c context.Context) (*Track, error) {
-				tr, err := s.yuki.Info(c, vidID)
-				if err == nil && tr == nil {
-					return nil, errors.New("empty info")
-				}
-				return tr, err
-			},
-		})
-	}
-
-	tr, err := raceFirst(ctx, attempts)
+	tr, err := s.anaya.Details(ctx, idOrURL)
 	if err != nil {
 		return nil, err
+	}
+	if tr == nil {
+		return nil, errors.New("empty details")
 	}
 	s.cache.SetTrack(cacheKey, tr)
 	return tr, nil
 }
 
-// Search performs a multi-track search across Ritesh and Yuki concurrently (fastest valid response wins).
+// Search performs a multi-track search via ANAYA API with TTL caching.
 func (s *Service) Search(ctx context.Context, query string, limit int) ([]Track, error) {
 	key := fmt.Sprintf("search:%d:%s", limit, strings.ToLower(strings.TrimSpace(query)))
 	if cached, ok := s.cache.GetSearch(key); ok {
 		return cached, nil
 	}
 
-	var attempts []providerAttempt[[]Track]
-	if s.ritesh.Enabled() {
-		attempts = append(attempts, providerAttempt[[]Track]{
-			name: "ritesh",
-			fn: func(c context.Context) ([]Track, error) {
-				tracks, err := s.ritesh.Search(c, query, limit)
-				if err == nil && len(tracks) == 0 {
-					return nil, errors.New("no tracks returned")
-				}
-				return tracks, err
-			},
-		})
-	}
-	if s.yuki.Enabled() {
-		attempts = append(attempts, providerAttempt[[]Track]{
-			name: "yuki",
-			fn: func(c context.Context) ([]Track, error) {
-				tracks, err := s.yuki.Search(c, query, limit)
-				if err == nil && len(tracks) == 0 {
-					return nil, errors.New("no tracks returned")
-				}
-				return tracks, err
-			},
-		})
-	}
-
-	tracks, err := raceFirst(ctx, attempts)
+	tracks, err := s.anaya.Search(ctx, query, limit)
 	if err != nil {
 		return nil, err
+	}
+	if len(tracks) == 0 {
+		return nil, errors.New("no tracks returned")
 	}
 	s.cache.SetSearch(key, tracks)
 	return tracks, nil
@@ -1127,8 +777,7 @@ func (s *Service) InvalidateFile(track *Track, isVideo bool) {
 	}
 }
 
-// DownloadTrack downloads and caches audio or video locally by racing Ritesh and Yuki concurrently
-// so whichever API delivers the media first is used immediately.
+// DownloadTrack downloads and caches audio or video locally via ANAYA API.
 func (s *Service) DownloadTrack(ctx context.Context, track *Track, isVideo bool) (string, string, error) {
 	if track == nil {
 		return "", "", errors.New("nil track")
@@ -1151,12 +800,10 @@ func (s *Service) DownloadTrack(ctx context.Context, track *Track, isVideo bool)
 		if isVideo {
 			ext = ".mp4"
 		}
-		for _, suffix := range []string{ext, "_yuki" + ext} {
-			candidate := filepath.Join(s.downloadDir, safeID+suffix)
-			if info, err := os.Stat(candidate); err == nil && info.Size() >= 1024 {
-				s.cache.SetFile(cacheKey, candidate)
-				return candidate, "cache", nil
-			}
+		candidate := filepath.Join(s.downloadDir, safeID+ext)
+		if info, err := os.Stat(candidate); err == nil && info.Size() >= 1024 {
+			s.cache.SetFile(cacheKey, candidate)
+			return candidate, "cache", nil
 		}
 	}
 
@@ -1168,65 +815,29 @@ func (s *Service) DownloadTrack(ctx context.Context, track *Track, isVideo bool)
 			return "", "", ctx.Err()
 		}
 
-		type dlWinner struct {
-			path string
-			src  string
-		}
-		var attempts []providerAttempt[dlWinner]
-		if s.ritesh.Enabled() {
-			attempts = append(attempts, providerAttempt[dlWinner]{
-				name: "ritesh download",
-				fn: func(c context.Context) (dlWinner, error) {
-					p, err := s.ritesh.DownloadToFile(c, track, isVideo, s.downloadDir)
-					if err == nil && p == "" {
-						return dlWinner{}, errors.New("empty path")
-					}
-					return dlWinner{path: p, src: "ritesh"}, err
-				},
-			})
-		}
-		if s.yuki.Enabled() && track.ID != "" {
-			attempts = append(attempts, providerAttempt[dlWinner]{
-				name: "yuki download",
-				fn: func(c context.Context) (dlWinner, error) {
-					p, err := s.yuki.DownloadToFile(c, track, isVideo, s.downloadDir)
-					if err == nil && p == "" {
-						return dlWinner{}, errors.New("empty path")
-					}
-					return dlWinner{path: p, src: "yuki"}, err
-				},
-			})
-		}
-
-		win, err := raceFirst(ctx, attempts)
+		p, err := s.anaya.DownloadToFile(ctx, track, isVideo, s.downloadDir)
 		if err != nil {
 			return "", "", err
 		}
-		s.cache.SetFile(cacheKey, win.path)
-		return win.path, win.src, nil
+		if p == "" {
+			return "", "", errors.New("empty path")
+		}
+		s.cache.SetFile(cacheKey, p)
+		return p, "anaya", nil
 	})
 }
 
-// Lyrics retrieves synced or plain lyrics via Yuki API.
+// Lyrics retrieves synced or plain lyrics via ANAYA API.
 func (s *Service) Lyrics(ctx context.Context, query, title, artist string) (*LyricsResult, error) {
-	return s.yuki.Lyrics(ctx, query, title, artist)
+	return s.anaya.Lyrics(ctx, query, title, artist)
 }
 
-// HealthCheck reports healthy if either upstream API (Ritesh or Yuki) is available.
+// HealthCheck reports healthy when ANAYA API responds to health checks.
 func (s *Service) HealthCheck(ctx context.Context) (ok bool, err error) {
-	if s.ritesh.Enabled() {
-		if err := s.ritesh.Health(ctx); err == nil {
-			return true, nil
-		}
+	if err := s.anaya.Health(ctx); err != nil {
+		return false, err
 	}
-	if s.yuki.Enabled() {
-		if err := s.yuki.Health(ctx); err == nil {
-			return true, nil
-		} else {
-			return false, err
-		}
-	}
-	return false, s.ritesh.Health(ctx)
+	return true, nil
 }
 
 // FindRelatedTrack discovers a similar, unplayed track matching the vibe of seedTrack.
@@ -1244,7 +855,7 @@ func (s *Service) FindRelatedTrack(
 // but prefers a DIFFERENT singer than the seed and than avoidArtists (recently played artists).
 //
 // Order of strategies:
-//  1. YouTube Radio Mix (RD<videoID>) via Ritesh /playlist (up to 30 related songs).
+//  1. YouTube Radio Mix (RD<videoID>) via ANAYA API /playlist (up to 30 related songs).
 //  2. Vibe searches ("songs like <title>", "<title> similar songs", "<title> mood playlist").
 //  3. Last resort only: the same artist's hits, when nothing else was found.
 //
@@ -1475,18 +1086,18 @@ func (s *Service) FindRelatedCandidatesHinted(
 	defer stratCancel()
 	outCh := make(chan stratOut, 5)
 	launched := 0
-	if s.ritesh.Enabled() && ytIDRegex.MatchString(seed.ID) {
+	if s.anaya.Enabled() && ytIDRegex.MatchString(seed.ID) {
 		launched++
 		go func() {
 			mixCtx, mixCancel := context.WithTimeout(stratCtx, 7*time.Second)
 			defer mixCancel()
 			mixURL := fmt.Sprintf("https://www.youtube.com/watch?v=%s&list=RD%s", seed.ID, seed.ID)
-			tracks, _ := s.ritesh.Playlist(mixCtx, mixURL, 30)
+			tracks, _ := s.anaya.Playlist(mixCtx, mixURL, 30)
 			outCh <- stratOut{idx: 0, tracks: tracks}
 		}()
 	}
 	// Multi-seed radio: also pull the Radio Mix of up to two earlier session tracks (idx 3, 4).
-	if hints != nil && s.ritesh.Enabled() {
+	if hints != nil && s.anaya.Enabled() {
 		extra := 0
 		for _, es := range hints.ExtraSeeds {
 			if extra >= 2 {
@@ -1503,7 +1114,7 @@ func (s *Service) FindRelatedCandidatesHinted(
 				mixCtx, mixCancel := context.WithTimeout(stratCtx, 7*time.Second)
 				defer mixCancel()
 				mixURL := fmt.Sprintf("https://www.youtube.com/watch?v=%s&list=RD%s", esID, esID)
-				tracks, _ := s.ritesh.Playlist(mixCtx, mixURL, 30)
+				tracks, _ := s.anaya.Playlist(mixCtx, mixURL, 30)
 				outCh <- stratOut{idx: idx, tracks: tracks}
 			}()
 		}
@@ -1544,7 +1155,7 @@ func (s *Service) FindRelatedCandidatesHinted(
 
 	var strat [5][]Track
 	var graceC <-chan time.Time
-	mixLaunched := s.ritesh.Enabled() && ytIDRegex.MatchString(seed.ID)
+	mixLaunched := s.anaya.Enabled() && ytIDRegex.MatchString(seed.ID)
 	mixDone := !mixLaunched
 	// Never cut off the YouTube Mix (the best similarity signal) just because a quicker
 	// search finished first; wait briefly for parallel vibe/peer searches to add consensus votes.
@@ -1997,13 +1608,6 @@ func ExtractYouTubeID(input string) string {
 		}
 	}
 	return ""
-}
-
-func primarySubContext(ctx context.Context, hasFallback bool, capDur time.Duration) (context.Context, context.CancelFunc) {
-	if !hasFallback || capDur <= 0 {
-		return ctx, func() {}
-	}
-	return context.WithTimeout(ctx, capDur)
 }
 
 func isHTTPURL(s string) bool {

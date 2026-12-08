@@ -44,11 +44,9 @@ type Config struct {
 	MongoURI string
 	MongoDB  string
 
-	RiteshAPIBase  string
-	RiteshAPIKey   string
-	YukiAPIPrimary string
-	YukiAPIBackup  string
-	YukiAPIKey     string
+	AnayaAPIBase   string
+	AnayaAPIBackup string
+	AnayaAPIKey    string
 
 	OpenAIAPIKey  string
 	OpenAIBaseURL string
@@ -98,11 +96,9 @@ func Load(envFiles ...string) (*Config, error) {
 		PlayerVideo:            strings.TrimSpace(os.Getenv("PLAYER_VIDEO")),
 		MongoURI:               envString("MONGO_URI", "mongodb://localhost:27017"),
 		MongoDB:                envString("MONGO_DB", "anayamusic"),
-		RiteshAPIBase:          strings.TrimRight(envString("RITESH_API_BASE", "https://api.riteshyt.in"), "/"),
-		RiteshAPIKey:           strings.TrimSpace(os.Getenv("RITESH_API_KEY")),
-		YukiAPIPrimary:         strings.TrimRight(envString("YUKI_API_PRIMARY", "https://music.yukiapi.site"), "/"),
-		YukiAPIBackup:          strings.TrimRight(envString("YUKI_API_BACKUP", "https://play.yukiapi.site"), "/"),
-		YukiAPIKey:             strings.TrimSpace(os.Getenv("YUKI_API_KEY")),
+		AnayaAPIBase:           strings.TrimRight(normalizeWebURL(os.Getenv("ANAYA_API_BASE")), "/"),
+		AnayaAPIBackup:         strings.TrimRight(normalizeWebURL(os.Getenv("ANAYA_API_BACKUP")), "/"),
+		AnayaAPIKey:            strings.TrimSpace(os.Getenv("ANAYA_API_KEY")),
 		OpenAIAPIKey:           strings.TrimSpace(os.Getenv("OPENAI_API_KEY")),
 		OpenAIBaseURL:          strings.TrimRight(envString("OPENAI_BASE_URL", "https://api.openai.com/v1"), "/"),
 		OpenAIModel:            envString("OPENAI_MODEL", "gpt-4o-mini"),

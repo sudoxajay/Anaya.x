@@ -170,7 +170,7 @@ func (d *Deps) resolveTargetUserID(msg *gotgbot.Message, arg string) (int64, str
 	return 0, ""
 }
 
-// SendTrackAudio downloads (with Ritesh priority -> Yuki fallback) and sends an audio file to chatID.
+// SendTrackAudio downloads via ANAYA API (with cache deduplication) and sends an audio file to chatID.
 func (d *Deps) SendTrackAudio(ctx context.Context, b *gotgbot.Bot, chatID int64, replyToID int64, track *music.Track) error {
 	dlCtx, cancel := context.WithTimeout(ctx, d.Cfg.DownloadTimeout)
 	defer cancel()

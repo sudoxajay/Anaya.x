@@ -126,8 +126,7 @@ func TestGuestModeHandlesCommandsAnonAdminAndPMDeepLink(t *testing.T) {
 	cfg.SetBotIdentity(9000, "ANAYA MUSIC", "AnayaMusicBot")
 
 	musicSvc := music.NewService(
-		music.NewRiteshClient("", "", 2*time.Second, 3*time.Second),
-		music.NewYukiClient(apiSrvURL, apiSrvURL, "ykey", 2*time.Second, 3*time.Second),
+		music.NewAnayaClient(apiSrvURL, apiSrvURL, "akey", 2*time.Second, 3*time.Second),
 		music.NewCache(5*time.Minute),
 		t.TempDir(),
 		2,

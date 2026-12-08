@@ -256,7 +256,7 @@ func (d *Deps) Help(b *gotgbot.Bot, ctx *ext.Context) error {
 	return ext.EndGroups
 }
 
-// Ping checks Telegram API, MongoDB, Ritesh API, and runtime telemetry as a Rich Message Table.
+// Ping checks Telegram API, MongoDB, ANAYA API, and runtime telemetry as a Rich Message Table.
 func (d *Deps) Ping(b *gotgbot.Bot, ctx *ext.Context) error {
 	bgCtx := context.Background()
 	if !d.enforce(bgCtx, b, ctx) {

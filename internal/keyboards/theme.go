@@ -115,7 +115,7 @@ func ApplyColorPhase(markup gotgbot.InlineKeyboardMarkup, phase int) gotgbot.Inl
 }
 
 var (
-	sanitizeProviderRe = regexp.MustCompile(`(?i)\b(ritesh\s*api|yuki\s*api|riteshyt\.in|yukiapi\.site|ritesh|yuki)\b`)
+	sanitizeProviderRe = regexp.MustCompile(`(?i)\b(ritesh\s*api|yuki\s*api|anaya\s*api|riteshyt\.in|yukiapi\.site|ritesh|yuki|anayaapi_[a-z0-9_-]*)\b`)
 	sanitizeURLRe      = regexp.MustCompile(`https?://[^\s"']+`)
 	sanitizeHTMLDocRe  = regexp.MustCompile(`(?is)(<!doctype\s+html|<html\b).*`)
 )

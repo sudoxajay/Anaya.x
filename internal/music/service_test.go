@@ -32,28 +32,21 @@ func TestExtractYouTubeID(t *testing.T) {
 	}
 }
 
-func TestYukiWinsRaceWhenRiteshFailsWithBackupFailover(t *testing.T) {
-	var riteshSearchHits atomic.Int32
-	var yukiBackupSearchHits atomic.Int32
-	var yukiBackupStreamHits atomic.Int32
+func TestAnayaAPIBackupFailoverSearchStreamAndLyrics(t *testing.T) {
+	var primarySearchHits atomic.Int32
+	var backupSearchHits atomic.Int32
+	var backupStreamHits atomic.Int32
 
-	riteshFail := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/search" {
-			riteshSearchHits.Add(1)
-			http.Error(w, "upstream error", http.StatusBadGateway)
-			return
-		}
-		http.Error(w, "download error", http.StatusBadGateway)
-	}))
-	defer riteshFail.Close()
-
-	yukiPrimary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	anayaPrimary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
+		case r.URL.Path == "/health":
+			w.WriteHeader(http.StatusOK)
 		case r.URL.Path == "/api/search":
+			primarySearchHits.Add(1)
 			w.Header().Set("Content-Type", "text/html")
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = w.Write([]byte(`<!DOCTYPE html><html><head><title>Application Error</title></head><body><script>cf()</script></body></html>`))
-		case strings.HasPrefix(r.URL.Path, "/stream/"):
+		case strings.HasPrefix(r.URL.Path, "/stream/") || strings.HasPrefix(r.URL.Path, "/api/musicbot/play/") || r.URL.Path == "/download":
 			http.Error(w, "primary busy", http.StatusServiceUnavailable)
 		case r.URL.Path == "/lyrics":
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -65,12 +58,12 @@ func TestYukiWinsRaceWhenRiteshFailsWithBackupFailover(t *testing.T) {
 			http.NotFound(w, r)
 		}
 	}))
-	defer yukiPrimary.Close()
+	defer anayaPrimary.Close()
 
-	yukiBackup := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	anayaBackup := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case r.URL.Path == "/api/search" && r.URL.Query().Get("key") == "ykey":
-			yukiBackupSearchHits.Add(1)
+		case r.URL.Path == "/api/search" && r.URL.Query().Get("api_key") == "anayaapi_test":
+			backupSearchHits.Add(1)
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"results": []map[string]any{
 					{
@@ -81,46 +74,45 @@ func TestYukiWinsRaceWhenRiteshFailsWithBackupFailover(t *testing.T) {
 					},
 				},
 			})
-		case strings.HasPrefix(r.URL.Path, "/stream/") && r.URL.Query().Get("type") == "audio" && r.URL.Query().Get("key") == "ykey":
-			yukiBackupStreamHits.Add(1)
+		case strings.HasPrefix(r.URL.Path, "/stream/") && r.URL.Query().Get("type") == "audio" && r.URL.Query().Get("api_key") == "anayaapi_test":
+			backupStreamHits.Add(1)
 			w.Header().Set("Content-Type", "audio/mpeg")
 			_, _ = w.Write(make([]byte, 4096))
 		default:
 			http.NotFound(w, r)
 		}
 	}))
-	defer yukiBackup.Close()
+	defer anayaBackup.Close()
 
 	tmpDir := t.TempDir()
 	cache := NewCache(5 * time.Minute)
-	ritesh := NewRiteshClient(riteshFail.URL, "rkey", 3*time.Second, 5*time.Second)
-	yuki := NewYukiClient(yukiPrimary.URL, yukiBackup.URL, "ykey", 3*time.Second, 5*time.Second)
-	svc := NewService(ritesh, yuki, cache, tmpDir, 2, slog.Default())
+	client := NewAnayaClient(anayaPrimary.URL, anayaBackup.URL, "anayaapi_test", 3*time.Second, 5*time.Second)
+	svc := NewService(client, cache, tmpDir, 2, slog.Default())
 
 	ctx := context.Background()
+	if ok, err := svc.HealthCheck(ctx); !ok || err != nil {
+		t.Fatalf("expected HealthCheck OK, got ok=%v err=%v", ok, err)
+	}
 	tracks, err := svc.ResolveQuery(ctx, "Billie Jean", false)
 	if err != nil {
-		t.Fatalf("ResolveQuery fallback failed: %v", err)
+		t.Fatalf("ResolveQuery backup failover failed: %v", err)
 	}
-	// Both APIs are raced concurrently; if Yuki wins first, Ritesh may be cancelled before
-	// it is hit, so Ritesh hit count is intentionally not asserted (no fixed priority).
-	_ = riteshSearchHits.Load()
-	if yukiBackupSearchHits.Load() != 1 {
-		t.Fatalf("expected Yuki search to fail over to backup URL, got %d hits", yukiBackupSearchHits.Load())
+	if primarySearchHits.Load() != 1 || backupSearchHits.Load() != 1 {
+		t.Fatalf("expected primary+backup search hits (1, 1), got (%d, %d)", primarySearchHits.Load(), backupSearchHits.Load())
 	}
-	if len(tracks) != 1 || tracks[0].ID != "Zi_XLOBDo_Y" {
+	if len(tracks) != 1 || tracks[0].ID != "Zi_XLOBDo_Y" || tracks[0].Source != "anaya" {
 		t.Fatalf("unexpected resolved tracks: %+v", tracks)
 	}
 
 	path, src, err := svc.DownloadTrack(ctx, &tracks[0], false)
 	if err != nil {
-		t.Fatalf("DownloadTrack fallback failed: %v", err)
+		t.Fatalf("DownloadTrack backup failover failed: %v", err)
 	}
-	if src != "yuki" {
-		t.Fatalf("expected fallback source yuki, got %q", src)
+	if src != "anaya" {
+		t.Fatalf("expected source anaya, got %q", src)
 	}
-	if yukiBackupStreamHits.Load() != 1 {
-		t.Fatalf("expected failover to play.yukiapi.site backup stream, got %d hits", yukiBackupStreamHits.Load())
+	if backupStreamHits.Load() != 1 {
+		t.Fatalf("expected failover to ANAYA backup stream, got %d hits", backupStreamHits.Load())
 	}
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("downloaded file missing: %v", err)
@@ -128,93 +120,84 @@ func TestYukiWinsRaceWhenRiteshFailsWithBackupFailover(t *testing.T) {
 
 	lyr, err := svc.Lyrics(ctx, "Billie Jean", "", "")
 	if err != nil || !strings.Contains(lyr.Lyrics, "beauty queen") {
-		t.Fatalf("expected lyrics from Yuki, got %+v, err=%v", lyr, err)
+		t.Fatalf("expected lyrics from ANAYA API, got %+v, err=%v", lyr, err)
 	}
 }
 
-func TestFastestProviderWinsRaceForSearchAndDownload(t *testing.T) {
-	var riteshDelay atomic.Int64
-	var yukiDelay atomic.Int64
-
-	riteshSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if d := time.Duration(riteshDelay.Load()); d > 0 {
-			time.Sleep(d)
-		}
-		switch r.URL.Path {
-		case "/search":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"result": []map[string]any{
-					{
-						"id":       "dQw4w9WgXcQ",
-						"title":    "Never Gonna Give You Up",
-						"duration": "3:33",
-						"link":     "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-					},
-				},
-			})
-		case "/api/musicbot/play/dQw4w9WgXcQ", "/api/musicbot/play/yukiFast001":
-			w.Header().Set("Content-Type", "audio/mpeg")
-			_, _ = w.Write(make([]byte, 4096))
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer riteshSrv.Close()
-
-	yukiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if d := time.Duration(yukiDelay.Load()); d > 0 {
-			time.Sleep(d)
-		}
+func TestAnayaAPIInfoAndPlatformExtract(t *testing.T) {
+	var extractMediaHits atomic.Int32
+	var srvURL string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case r.URL.Path == "/api/search":
+		case r.URL.Path == "/info/dQw4w9WgXcQ" && r.URL.Query().Get("api_key") == "anayaapi_k":
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"results": []map[string]any{
-					{
-						"id":       "yukiFast001",
-						"title":    "Never Gonna Give You Up (Yuki)",
-						"duration": "3:33",
-					},
-				},
+				"id":           "dQw4w9WgXcQ",
+				"vidid":        "dQw4w9WgXcQ",
+				"title":        "Never Gonna Give You Up",
+				"artist":       "Rick Astley",
+				"duration_sec": 213,
+				"duration":     "3:33",
 			})
-		case strings.HasPrefix(r.URL.Path, "/stream/"):
+		case r.URL.Path == "/api/platform/extract" && r.URL.Query().Get("api_key") == "anayaapi_k":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"success":      true,
+				"platform":     "instagram",
+				"id":           "igReel01",
+				"title":        "Cool Reel Audio",
+				"duration":     45,
+				"media_type":   "audio",
+				"download_url": "/api/platform/media/tok123",
+			})
+		case r.URL.Path == "/api/platform/media/tok123" && r.URL.Query().Get("api_key") == "anayaapi_k":
+			extractMediaHits.Add(1)
 			w.Header().Set("Content-Type", "audio/mpeg")
 			_, _ = w.Write(make([]byte, 4096))
 		default:
 			http.NotFound(w, r)
 		}
 	}))
-	defer yukiSrv.Close()
+	defer srv.Close()
+	srvURL = srv.URL
 
 	svc := NewService(
-		NewRiteshClient(riteshSrv.URL, "rkey", 3*time.Second, 5*time.Second),
-		NewYukiClient(yukiSrv.URL, yukiSrv.URL, "ykey", 3*time.Second, 5*time.Second),
+		NewAnayaClient(srvURL, "", "anayaapi_k", 3*time.Second, 5*time.Second),
 		NewCache(5*time.Minute),
 		t.TempDir(),
 		4,
 		slog.Default(),
 	)
 
-	// Subcase 1: Yuki responds slower (120ms) -> Ritesh wins search and audio download.
-	yukiDelay.Store(int64(120 * time.Millisecond))
-	tracks, err := svc.ResolveQuery(context.Background(), "Never Gonna Give You Up", false)
-	if err != nil || len(tracks) == 0 || tracks[0].Source != "ritesh" {
-		t.Fatalf("expected faster Ritesh search to win, got %+v, err=%v", tracks, err)
-	}
-	_, src, err := svc.DownloadTrack(context.Background(), &tracks[0], false)
-	if err != nil || src != "ritesh" {
-		t.Fatalf("expected faster Ritesh download to win, got src=%q err=%v", src, err)
+	tracks, err := svc.ResolveQuery(context.Background(), "https://www.youtube.com/watch?v=dQw4w9WgXcQ", false)
+	if err != nil || len(tracks) != 1 || tracks[0].ID != "dQw4w9WgXcQ" || tracks[0].Source != "anaya" {
+		t.Fatalf("expected YouTube info resolution, got tracks=%+v err=%v", tracks, err)
 	}
 
-	// Subcase 2: Ritesh responds slower (120ms) -> Yuki wins search and audio download immediately.
-	yukiDelay.Store(0)
-	riteshDelay.Store(int64(120 * time.Millisecond))
-	tracks2, err := svc.ResolveQuery(context.Background(), "Fast Yuki Track", false)
-	if err != nil || len(tracks2) == 0 || tracks2[0].Source != "yuki" {
-		t.Fatalf("expected faster Yuki search to win, got %+v, err=%v", tracks2, err)
+	extTracks, err := svc.ResolveQuery(context.Background(), "https://www.instagram.com/reel/abc123/", false)
+	if err != nil || len(extTracks) != 1 || extTracks[0].Platform != "instagram" {
+		t.Fatalf("expected platform extract resolution, got tracks=%+v err=%v", extTracks, err)
 	}
-	_, src2, err := svc.DownloadTrack(context.Background(), &tracks2[0], false)
-	if err != nil || src2 != "yuki" {
-		t.Fatalf("expected faster Yuki download to win, got src=%q err=%v", src2, err)
+	if !strings.HasPrefix(extTracks[0].DirectURL, srvURL+"/api/platform/media/tok123") || !strings.Contains(extTracks[0].DirectURL, "api_key=anayaapi_k") {
+		t.Fatalf("expected resolved relative platform download URL with api_key, got %q", extTracks[0].DirectURL)
+	}
+	_, src, err := svc.DownloadTrack(context.Background(), &extTracks[0], false)
+	if err != nil || src != "anaya" || extractMediaHits.Load() != 1 {
+		t.Fatalf("expected extracted media download via DirectURL, got src=%q hits=%d err=%v", src, extractMediaHits.Load(), err)
+	}
+}
+
+func TestAnayaAPIRejectsEmptyConfigCleanly(t *testing.T) {
+	svc := NewService(
+		NewAnayaClient("", "", "", 2*time.Second, 2*time.Second),
+		NewCache(time.Minute),
+		t.TempDir(),
+		2,
+		slog.Default(),
+	)
+	if _, err := svc.ResolveQuery(context.Background(), "kesariya", false); err == nil {
+		t.Fatal("expected error when ANAYA_API_BASE/KEY is unconfigured")
+	}
+	if ok, err := svc.HealthCheck(context.Background()); ok || err == nil {
+		t.Fatalf("expected HealthCheck false + error when unconfigured, got ok=%v err=%v", ok, err)
 	}
 }
 
@@ -227,8 +210,7 @@ func TestHTML503ErrorIsSummarizedCleanly(t *testing.T) {
 	defer srv.Close()
 
 	svc := NewService(
-		NewRiteshClient(srv.URL, "rkey", 3*time.Second, 5*time.Second),
-		NewYukiClient(srv.URL, srv.URL, "ykey", 3*time.Second, 5*time.Second),
+		NewAnayaClient(srv.URL, "", "akey", 3*time.Second, 5*time.Second),
 		NewCache(5*time.Minute),
 		t.TempDir(),
 		2,
@@ -285,8 +267,7 @@ func TestFindRelatedTrackFiltersDuplicatesAndPicksSimilarSong(t *testing.T) {
 	defer srv.Close()
 
 	svc := NewService(
-		NewRiteshClient(srv.URL, "rkey", 3*time.Second, 5*time.Second),
-		NewYukiClient(srv.URL, srv.URL, "ykey", 3*time.Second, 5*time.Second),
+		NewAnayaClient(srv.URL, "", "akey", 3*time.Second, 5*time.Second),
 		NewCache(5*time.Minute),
 		t.TempDir(),
 		2,
@@ -328,8 +309,7 @@ func TestFindRelatedTrackPrefersDifferentSinger(t *testing.T) {
 	defer srv.Close()
 
 	svc := NewService(
-		NewRiteshClient(srv.URL, "rkey", 3*time.Second, 5*time.Second),
-		NewYukiClient(srv.URL, srv.URL, "ykey", 3*time.Second, 5*time.Second),
+		NewAnayaClient(srv.URL, "", "akey", 3*time.Second, 5*time.Second),
 		NewCache(5*time.Minute),
 		t.TempDir(),
 		2,
@@ -347,14 +327,11 @@ func TestFindRelatedTrackPrefersDifferentSinger(t *testing.T) {
 	}
 }
 
-func TestVideoDownloadUses360pAndFastYukiFailoverAndParallelAutoplayCandidates(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+func TestVideoDownloadUses360pAndBackupFailoverAndParallelAutoplayCandidates(t *testing.T) {
+	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/download":
-			http.Error(w, "ritesh video busy", http.StatusBadGateway)
-		case "/stream/vidFast1234":
-			w.Header().Set("Content-Type", "video/mp4")
-			_, _ = w.Write(make([]byte, 4096))
+		case "/stream/vidFast1234", "/download":
+			http.Error(w, "primary video busy", http.StatusBadGateway)
 		case "/playlist":
 			http.Error(w, "mix unavailable", http.StatusBadGateway)
 		case "/api/search":
@@ -368,16 +345,29 @@ func TestVideoDownloadUses360pAndFastYukiFailoverAndParallelAutoplayCandidates(t
 			http.NotFound(w, r)
 		}
 	}))
-	defer srv.Close()
+	defer primary.Close()
 
-	riteshClient := NewRiteshClient(srv.URL, "rkey", 3*time.Second, 5*time.Second)
-	if dlURL := riteshClient.DownloadURL("vidFast1234", true); !strings.Contains(dlURL, "quality=360") {
-		t.Fatalf("expected 360p quality on Ritesh video download URL for speed, got %q", dlURL)
+	backup := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/stream/vidFast1234":
+			w.Header().Set("Content-Type", "video/mp4")
+			_, _ = w.Write(make([]byte, 4096))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer backup.Close()
+
+	client := NewAnayaClient(primary.URL, backup.URL, "akey", 3*time.Second, 5*time.Second)
+	if dlURL := client.StreamURL(primary.URL, "vidFast1234", true, ""); !strings.Contains(dlURL, "quality=360") {
+		t.Fatalf("expected 360p quality on ANAYA video stream URL for speed, got %q", dlURL)
+	}
+	if dlURL := client.DownloadURL(primary.URL, "vidFast1234", true); !strings.Contains(dlURL, "quality=360") {
+		t.Fatalf("expected 360p quality on ANAYA video download URL for speed, got %q", dlURL)
 	}
 
 	svc := NewService(
-		riteshClient,
-		NewYukiClient(srv.URL, srv.URL, "ykey", 3*time.Second, 5*time.Second),
+		client,
 		NewCache(5*time.Minute),
 		t.TempDir(),
 		2,
@@ -385,8 +375,8 @@ func TestVideoDownloadUses360pAndFastYukiFailoverAndParallelAutoplayCandidates(t
 	)
 
 	path, src, err := svc.DownloadTrack(context.Background(), &Track{ID: "vidFast1234", Title: "Video Song"}, true)
-	if err != nil || src != "yuki" || path == "" {
-		t.Fatalf("expected fast Yuki video win/failover in race, got path=%q src=%q err=%v", path, src, err)
+	if err != nil || src != "anaya" || path == "" {
+		t.Fatalf("expected fast ANAYA video backup failover, got path=%q src=%q err=%v", path, src, err)
 	}
 
 	cands, err := svc.FindRelatedCandidatesAvoiding(context.Background(), &Track{ID: "seed0000001", Title: "Other Song", Artist: "Other Singer"}, nil, nil, nil)
@@ -421,8 +411,7 @@ func TestAutoplayRejectsCoversOfSameSongAndPrefersOtherSinger(t *testing.T) {
 	defer srv.Close()
 
 	svc := NewService(
-		NewRiteshClient(srv.URL, "rkey", 3*time.Second, 5*time.Second),
-		NewYukiClient(srv.URL, srv.URL, "ykey", 3*time.Second, 5*time.Second),
+		NewAnayaClient(srv.URL, "", "akey", 3*time.Second, 5*time.Second),
 		NewCache(5*time.Minute), t.TempDir(), 2, slog.Default(),
 	)
 	seed := &Track{ID: "seed1234567", Title: "Kesariya", Artist: "T-Series", DurationSec: 268}
@@ -440,7 +429,7 @@ func TestAutoplayRejectsCoversOfSameSongAndPrefersOtherSinger(t *testing.T) {
 	}
 }
 
-func TestParseDurationAndYukiTrackDurationVariants(t *testing.T) {
+func TestParseDurationAndAnayaTrackDurationVariants(t *testing.T) {
 	if got := ParseDuration("PT3M45S"); got != 225 {
 		t.Fatalf("ParseDuration(PT3M45S) = %d, want 225", got)
 	}
@@ -448,12 +437,12 @@ func TestParseDurationAndYukiTrackDurationVariants(t *testing.T) {
 		t.Fatalf("ParseDuration(195) = %d, want 195", got)
 	}
 
-	t1 := mapToYukiTrack(map[string]any{"id": "abc12345678", "title": "Song A", "durationMs": float64(215000)})
+	t1 := mapToAnayaTrack(map[string]any{"id": "abc12345678", "title": "Song A", "durationMs": float64(215000)})
 	if t1.DurationSec != 215 || t1.DurationText != "3:35" {
 		t.Fatalf("expected 215s / 3:35 from durationMs, got %ds / %q", t1.DurationSec, t1.DurationText)
 	}
 
-	t2 := mapToYukiTrack(map[string]any{"id": "def12345678", "title": "Song B", "lengthText": map[string]any{"simpleText": "4:12"}})
+	t2 := mapToAnayaTrack(map[string]any{"id": "def12345678", "title": "Song B", "lengthText": map[string]any{"simpleText": "4:12"}})
 	if t2.DurationSec != 252 || t2.DurationText != "4:12" {
 		t.Fatalf("expected 252s / 4:12 from lengthText.simpleText, got %ds / %q", t2.DurationSec, t2.DurationText)
 	}
@@ -498,7 +487,7 @@ func TestDoDownloadWaiterIgnoresLeaderCancellationAndHonorsOwnContext(t *testing
 	got := make(chan string, 1)
 	go func() {
 		p, _, err := c.DoDownload(context.Background(), "k", func() (string, string, error) {
-			return "/tmp/ok.mp3", "yuki", nil
+			return "/tmp/ok.mp3", "anaya", nil
 		})
 		if err != nil {
 			got <- "err:" + err.Error()
@@ -601,8 +590,7 @@ func TestAutoplayBlocksJunkAndPrefersOfficialStudioHits(t *testing.T) {
 	defer srv.Close()
 
 	svc := NewService(
-		NewRiteshClient(srv.URL, "rkey", 3*time.Second, 5*time.Second),
-		NewYukiClient(srv.URL, srv.URL, "ykey", 3*time.Second, 5*time.Second),
+		NewAnayaClient(srv.URL, "", "akey", 3*time.Second, 5*time.Second),
 		NewCache(5*time.Minute),
 		t.TempDir(),
 		2,
@@ -643,8 +631,7 @@ func TestRejectsDisguisedHTMLErrorDownload(t *testing.T) {
 	defer srv.Close()
 
 	svc := NewService(
-		NewRiteshClient(srv.URL, "rkey", 3*time.Second, 5*time.Second),
-		nil,
+		NewAnayaClient(srv.URL, "", "akey", 3*time.Second, 5*time.Second),
 		NewCache(5*time.Minute),
 		t.TempDir(),
 		2,

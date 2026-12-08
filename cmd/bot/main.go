@@ -69,9 +69,8 @@ func main() {
 	cache := music.NewCache(cfg.CacheTTL)
 	go cache.StartJanitor(ctx, cfg.DownloadDir)
 
-	riteshClient := music.NewRiteshClient(cfg.RiteshAPIBase, cfg.RiteshAPIKey, cfg.HTTPTimeout, cfg.DownloadTimeout)
-	yukiClient := music.NewYukiClient(cfg.YukiAPIPrimary, cfg.YukiAPIBackup, cfg.YukiAPIKey, cfg.HTTPTimeout, cfg.DownloadTimeout)
-	musicSvc := music.NewService(riteshClient, yukiClient, cache, cfg.DownloadDir, cfg.MaxConcurrentDownloads, logger)
+	anayaClient := music.NewAnayaClient(cfg.AnayaAPIBase, cfg.AnayaAPIBackup, cfg.AnayaAPIKey, cfg.HTTPTimeout, cfg.DownloadTimeout)
+	musicSvc := music.NewService(anayaClient, cache, cfg.DownloadDir, cfg.MaxConcurrentDownloads, logger)
 
 	voiceMgr, err := voice.NewManager(cfg, logger)
 	if err != nil {

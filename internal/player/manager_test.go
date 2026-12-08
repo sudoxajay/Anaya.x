@@ -124,8 +124,7 @@ func TestAutoplayPrefetchesAndPlaysInstantlyOnEndAndSkip(t *testing.T) {
 		AutoplayDefault:        true,
 	}
 	svc := music.NewService(
-		music.NewRiteshClient(srv.URL, "rkey", 5*time.Second, 10*time.Second),
-		music.NewYukiClient(srv.URL, srv.URL, "ykey", 5*time.Second, 10*time.Second),
+		music.NewAnayaClient(srv.URL, srv.URL, "akey", 5*time.Second, 10*time.Second),
 		music.NewCache(5*time.Minute),
 		tmpDir,
 		4,
@@ -139,7 +138,7 @@ func TestAutoplayPrefetchesAndPlaysInstantlyOnEndAndSkip(t *testing.T) {
 
 	chatID := int64(-100777)
 	started, _, _, err := mgr.EnqueueAndPlay(rootCtx, chatID, false, 99, "Ajay", []music.Track{
-		{ID: "trackSeed01", Title: "Seed Song", DurationSec: 180, DurationText: "3:00", Source: "ritesh"},
+		{ID: "trackSeed01", Title: "Seed Song", DurationSec: 180, DurationText: "3:00", Source: "anaya"},
 	}, false)
 	if err != nil || !started {
 		t.Fatalf("EnqueueAndPlay failed: started=%v err=%v", started, err)
@@ -214,8 +213,7 @@ func TestForcePlayInterruptsCurrentWithoutClearingQueue(t *testing.T) {
 		MaxQueueSize:           50,
 	}
 	svc := music.NewService(
-		music.NewRiteshClient(srv.URL, "rkey", 5*time.Second, 10*time.Second),
-		music.NewYukiClient(srv.URL, srv.URL, "ykey", 5*time.Second, 10*time.Second),
+		music.NewAnayaClient(srv.URL, srv.URL, "akey", 5*time.Second, 10*time.Second),
 		music.NewCache(5*time.Minute),
 		t.TempDir(),
 		4,
@@ -406,8 +404,7 @@ func TestClosedVCPreventsAutoplaySearchAndClearsState(t *testing.T) {
 	defer srv.Close()
 
 	svc := music.NewService(
-		music.NewRiteshClient(srv.URL, "rkey", 2*time.Second, 5*time.Second),
-		music.NewYukiClient(srv.URL, srv.URL, "ykey", 2*time.Second, 5*time.Second),
+		music.NewAnayaClient(srv.URL, srv.URL, "akey", 2*time.Second, 5*time.Second),
 		music.NewCache(time.Minute),
 		t.TempDir(),
 		2,
