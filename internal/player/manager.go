@@ -474,6 +474,10 @@ func (m *Manager) ensureTrackDownloaded(ctx context.Context, qt *QueuedTrack) er
 		music.MarkTrackFailed(qt.Track.ID)
 	}
 	if err != nil {
+		m.logger.Warn("track download failed", "track_id", qt.Track.ID, "title", qt.Track.Title, "video", qt.IsVideo, "error", err)
+		if music.IsConfigOrAuthError(err) {
+			return err
+		}
 		return fmt.Errorf("%w: %v", ErrTrackNotFound, err)
 	}
 	qt.Track.LocalPath = downloadedPath

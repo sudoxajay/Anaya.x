@@ -129,6 +129,26 @@ func (d *Deps) replyTrackNotFoundQuote(b *gotgbot.Bot, msg *gotgbot.Message) (*g
 	return d.replyActionQuote(b, msg, keyboards.TrackNotFoundHTML)
 }
 
+func (d *Deps) reportTrackLookupFailure(b *gotgbot.Bot, target *gotgbot.Message, editExisting bool, op, query string, err error) {
+	if err != nil {
+		d.Logger.Warn(op+" failed", "query", query, "error", err)
+		if music.IsConfigOrAuthError(err) {
+			body := "<blockquote><p><code>" + keyboards.EscapeHTML(keyboards.SanitizeUserError(err)) + "</code></p></blockquote>"
+			if editExisting {
+				_ = d.editRichCard(b, target, "❌ API Error", body, d.Cfg.BotName())
+			} else {
+				_, _ = d.replyRichCard(b, target, "❌ API Error", body, d.Cfg.BotName())
+			}
+			return
+		}
+	}
+	if editExisting {
+		_ = d.editTrackNotFoundQuote(b, target)
+	} else {
+		_, _ = d.replyTrackNotFoundQuote(b, target)
+	}
+}
+
 func (d *Deps) extractArgs(extCtx *ext.Context) string {
 	args := extCtx.Args()
 	if len(args) <= 1 {
@@ -177,6 +197,10 @@ func (d *Deps) SendTrackAudio(ctx context.Context, b *gotgbot.Bot, chatID int64,
 
 	filePath, src, err := d.Music.DownloadTrack(dlCtx, track, false)
 	if err != nil {
+		d.Logger.Warn("audio track download failed", "track_id", track.ID, "title", track.Title, "error", err)
+		if music.IsConfigOrAuthError(err) {
+			return err
+		}
 		return fmt.Errorf("%w: %v", player.ErrTrackNotFound, err)
 	}
 	track.LocalPath = filePath

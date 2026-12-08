@@ -116,10 +116,7 @@ func (d *Deps) handlePlay(b *gotgbot.Bot, ctx *ext.Context, isVideo, useChannel,
 	tracks, err := d.Music.ResolveQuery(resolveCtx, query, isVideo)
 	resolvedIn := time.Since(playStart)
 	if err != nil || len(tracks) == 0 {
-		if err != nil {
-			d.Logger.Debug("track resolution failed", "query", query, "error", err)
-		}
-		_ = d.editTrackNotFoundQuote(b, statusMsg)
+		d.reportTrackLookupFailure(b, statusMsg, true, "track resolution", query, err)
 		return ext.EndGroups
 	}
 
@@ -500,10 +497,7 @@ func (d *Deps) downloadAndSendSong(ctx context.Context, b *gotgbot.Bot, msg *got
 	defer cancel()
 	tracks, err := d.Music.ResolveQuery(resolveCtx, query, false)
 	if err != nil || len(tracks) == 0 {
-		if err != nil {
-			d.Logger.Debug("song resolve failed", "query", query, "error", err)
-		}
-		_ = d.editTrackNotFoundQuote(b, status)
+		d.reportTrackLookupFailure(b, status, true, "song resolve", query, err)
 		return ext.EndGroups
 	}
 
@@ -572,10 +566,7 @@ func (d *Deps) Search(b *gotgbot.Bot, ctx *ext.Context) error {
 
 	tracks, err := d.Music.Search(sCtx, query, 5)
 	if err != nil || len(tracks) == 0 {
-		if err != nil {
-			d.Logger.Debug("search failed", "query", query, "error", err)
-		}
-		_, _ = d.replyTrackNotFoundQuote(b, ctx.EffectiveMessage)
+		d.reportTrackLookupFailure(b, ctx.EffectiveMessage, false, "search", query, err)
 		return ext.EndGroups
 	}
 

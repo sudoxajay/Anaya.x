@@ -3,6 +3,7 @@ package music
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -640,5 +641,20 @@ func TestRejectsDisguisedHTMLErrorDownload(t *testing.T) {
 	_, _, err := svc.DownloadTrack(context.Background(), &Track{ID: "badHtml0001", Title: "Bad"}, false)
 	if err == nil || !strings.Contains(err.Error(), "Upstream Blocked") {
 		t.Fatalf("expected disguised HTML body > 1024 bytes to be rejected cleanly, got err=%v", err)
+	}
+}
+
+func TestIsConfigOrAuthError(t *testing.T) {
+	if !IsConfigOrAuthError(errors.New("ANAYA_API_BASE or ANAYA_API_KEY is not configured")) {
+		t.Fatal("expected unconfigured error to be classified as config/auth error")
+	}
+	if !IsConfigOrAuthError(errors.New("anaya HTTP 401: invalid or missing API key")) {
+		t.Fatal("expected 401 error to be classified as config/auth error")
+	}
+	if !IsConfigOrAuthError(&RateLimitError{Provider: "anaya", RetryAfter: 5 * time.Second}) {
+		t.Fatal("expected RateLimitError to be classified as config/auth error")
+	}
+	if IsConfigOrAuthError(errors.New("anaya stream HTTP 502: bad gateway")) {
+		t.Fatal("502 upstream media error should remain track-level error, not auth error")
 	}
 }

@@ -113,7 +113,7 @@ var sharedMusicTransport = &http.Transport{
 	MaxIdleConnsPerHost:   24,
 	IdleConnTimeout:       90 * time.Second,
 	TLSHandshakeTimeout:   8 * time.Second,
-	ResponseHeaderTimeout: 12 * time.Second,
+	ResponseHeaderTimeout: 35 * time.Second,
 	ExpectContinueTimeout: 1 * time.Second,
 	ForceAttemptHTTP2:     true,
 }
@@ -248,6 +248,25 @@ func sanitizeFilename(in string) string {
 		}
 	}
 	return b.String()
+}
+
+// IsConfigOrAuthError reports whether err is a configuration, authorization,
+// or upstream rate-limit failure rather than a missing/unplayable track.
+func IsConfigOrAuthError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var rl *RateLimitError
+	if errors.As(err, &rl) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "not configured") ||
+		strings.Contains(msg, "http 401") ||
+		strings.Contains(msg, "http 403") ||
+		strings.Contains(msg, "unauthorized") ||
+		strings.Contains(msg, "module_disabled") ||
+		strings.Contains(msg, "key_banned")
 }
 
 // summarizeHTTPError formats an upstream HTTP error cleanly without leaking raw HTML/JS pages.
