@@ -22,12 +22,12 @@ func (d *Deps) Auth(b *gotgbot.Bot, ctx *ext.Context) error {
 		return ext.EndGroups
 	}
 	if ctx.EffectiveChat.Type == "private" {
-		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, "⚠️ Use this command inside a group.")
+		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, keyboards.IconHTML(d.Cfg, "warn")+" Use this command inside a group.")
 		return ext.EndGroups
 	}
 	isAdm, err := d.Guard.IsChatAdmin(b, ctx.EffectiveChat.Id, ctx.EffectiveUser.Id)
 	if (err != nil || !isAdm) && !d.Guard.IsSudo(bgCtx, ctx.EffectiveUser.Id) {
-		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, "🛡 Group Admin permission required.")
+		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, keyboards.IconHTML(d.Cfg, "shield")+" Group Admin permission required.")
 		return ext.EndGroups
 	}
 
@@ -37,11 +37,11 @@ func (d *Deps) Auth(b *gotgbot.Bot, ctx *ext.Context) error {
 		return ext.EndGroups
 	}
 	if err := d.DB.AddAuthUser(bgCtx, ctx.EffectiveChat.Id, targetID, ctx.EffectiveUser.Id); err != nil {
-		_, _ = d.replyRichCard(b, ctx.EffectiveMessage, "❌ Error", "<blockquote><p><code>"+keyboards.EscapeHTML(err.Error())+"</code></p></blockquote>", d.Cfg.BotName())
+		_, _ = d.replyRichCardIcon(b, ctx.EffectiveMessage, "error", "Error", "<blockquote><p><code>"+keyboards.EscapeHTML(err.Error())+"</code></p></blockquote>", d.Cfg.BotName())
 		return ext.EndGroups
 	}
 	d.Guard.InvalidateChat(ctx.EffectiveChat.Id)
-	_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, fmt.Sprintf("🔑 Authorized %s (<code>%d</code>) for playback controls.", keyboards.MentionHTML(targetID, targetName), targetID))
+	_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, fmt.Sprintf("%s Authorized %s (<code>%d</code>) for playback controls.", keyboards.IconHTML(d.Cfg, "key"), keyboards.MentionHTML(targetID, targetName), targetID))
 	return ext.EndGroups
 }
 
@@ -53,7 +53,7 @@ func (d *Deps) UnAuth(b *gotgbot.Bot, ctx *ext.Context) error {
 	}
 	isAdm, err := d.Guard.IsChatAdmin(b, ctx.EffectiveChat.Id, ctx.EffectiveUser.Id)
 	if (err != nil || !isAdm) && !d.Guard.IsSudo(bgCtx, ctx.EffectiveUser.Id) {
-		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, "🛡 Group Admin permission required.")
+		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, keyboards.IconHTML(d.Cfg, "shield")+" Group Admin permission required.")
 		return ext.EndGroups
 	}
 
@@ -63,11 +63,11 @@ func (d *Deps) UnAuth(b *gotgbot.Bot, ctx *ext.Context) error {
 		return ext.EndGroups
 	}
 	if err := d.DB.RemoveAuthUser(bgCtx, ctx.EffectiveChat.Id, targetID); err != nil {
-		_, _ = d.replyRichCard(b, ctx.EffectiveMessage, "❌ Error", "<blockquote><p><code>"+keyboards.EscapeHTML(err.Error())+"</code></p></blockquote>", d.Cfg.BotName())
+		_, _ = d.replyRichCardIcon(b, ctx.EffectiveMessage, "error", "Error", "<blockquote><p><code>"+keyboards.EscapeHTML(err.Error())+"</code></p></blockquote>", d.Cfg.BotName())
 		return ext.EndGroups
 	}
 	d.Guard.InvalidateChat(ctx.EffectiveChat.Id)
-	_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, fmt.Sprintf("🗑 Removed auth for <code>%d</code>.", targetID))
+	_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, fmt.Sprintf("%s Removed auth for <code>%d</code>.", keyboards.IconHTML(d.Cfg, "trash"), targetID))
 	return ext.EndGroups
 }
 
@@ -79,11 +79,11 @@ func (d *Deps) AuthUsers(b *gotgbot.Bot, ctx *ext.Context) error {
 	}
 	ids, err := d.DB.ListAuthUsers(bgCtx, ctx.EffectiveChat.Id)
 	if err != nil {
-		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, "❌ "+keyboards.EscapeHTML(err.Error()))
+		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, keyboards.IconHTML(d.Cfg, "error")+" "+keyboards.EscapeHTML(err.Error()))
 		return ext.EndGroups
 	}
 	if len(ids) == 0 {
-		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, "🔑 No authorized users added in this chat.")
+		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, keyboards.IconHTML(d.Cfg, "key")+" No authorized users added in this chat.")
 		return ext.EndGroups
 	}
 	var sb strings.Builder
@@ -92,7 +92,7 @@ func (d *Deps) AuthUsers(b *gotgbot.Bot, ctx *ext.Context) error {
 		sb.WriteString(fmt.Sprintf("<li><p><code>%d</code></p></li>\n", id))
 	}
 	sb.WriteString("</ul>")
-	_, _ = d.replyRichCard(b, ctx.EffectiveMessage, "🔑 Authorized Users", sb.String(), d.Cfg.BotName())
+	_, _ = d.replyRichCardIcon(b, ctx.EffectiveMessage, "key", "Authorized Users", sb.String(), d.Cfg.BotName())
 	return ext.EndGroups
 }
 
@@ -104,7 +104,7 @@ func (d *Deps) PlayMode(b *gotgbot.Bot, ctx *ext.Context) error {
 	}
 	isAdm, err := d.Guard.IsChatAdmin(b, ctx.EffectiveChat.Id, ctx.EffectiveUser.Id)
 	if (err != nil || !isAdm) && !d.Guard.IsSudo(bgCtx, ctx.EffectiveUser.Id) {
-		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, "🛡 Group Admin permission required.")
+		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, keyboards.IconHTML(d.Cfg, "shield")+" Group Admin permission required.")
 		return ext.EndGroups
 	}
 	arg := strings.ToLower(strings.TrimSpace(d.extractArgs(ctx)))
@@ -113,10 +113,10 @@ func (d *Deps) PlayMode(b *gotgbot.Bot, ctx *ext.Context) error {
 		return ext.EndGroups
 	}
 	if err := d.DB.UpdateChatPlayMode(bgCtx, ctx.EffectiveChat.Id, arg); err != nil {
-		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, "❌ "+keyboards.EscapeHTML(err.Error()))
+		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, keyboards.IconHTML(d.Cfg, "error")+" "+keyboards.EscapeHTML(err.Error()))
 		return ext.EndGroups
 	}
-	_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, fmt.Sprintf("🎛 Play mode set to <b>%s</b>.", strings.ToUpper(arg)))
+	_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, fmt.Sprintf("%s Play mode set to <b>%s</b>.", keyboards.IconHTML(d.Cfg, "settings"), strings.ToUpper(arg)))
 	return ext.EndGroups
 }
 
@@ -128,11 +128,11 @@ func (d *Deps) Reload(b *gotgbot.Bot, ctx *ext.Context) error {
 	}
 	admins, err := b.GetChatAdministrators(ctx.EffectiveChat.Id, nil)
 	if err != nil {
-		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, "❌ Failed reloading admins: <code>"+keyboards.EscapeHTML(err.Error())+"</code>")
+		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, keyboards.IconHTML(d.Cfg, "error")+" Failed reloading admins: <code>"+keyboards.EscapeHTML(err.Error())+"</code>")
 		return ext.EndGroups
 	}
 	d.Guard.InvalidateChat(ctx.EffectiveChat.Id)
-	_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, fmt.Sprintf("♻️ Reloaded <b>%d</b> chat admins successfully.", len(admins)))
+	_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, fmt.Sprintf("%s Reloaded <b>%d</b> chat admins successfully.", keyboards.IconHTML(d.Cfg, "reload"), len(admins)))
 	return ext.EndGroups
 }
 
@@ -145,11 +145,11 @@ func (d *Deps) ChannelPlay(b *gotgbot.Bot, ctx *ext.Context) error {
 	arg := strings.TrimSpace(d.extractArgs(ctx))
 	if strings.EqualFold(arg, "disable") || strings.EqualFold(arg, "off") {
 		if err := d.DB.SetCPlayChannel(bgCtx, ctx.EffectiveChat.Id, 0); err != nil {
-			_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, "❌ "+keyboards.EscapeHTML(err.Error()))
+			_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, keyboards.IconHTML(d.Cfg, "error")+" "+keyboards.EscapeHTML(err.Error()))
 			return ext.EndGroups
 		}
 		d.Player.SetCPlayChannel(bgCtx, ctx.EffectiveChat.Id, 0)
-		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, "📡 Channel Play disabled for this group.")
+		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, keyboards.IconHTML(d.Cfg, "broadcast")+" Channel Play disabled for this group.")
 		return ext.EndGroups
 	}
 	chID, err := strconv.ParseInt(arg, 10, 64)
@@ -158,11 +158,11 @@ func (d *Deps) ChannelPlay(b *gotgbot.Bot, ctx *ext.Context) error {
 		return ext.EndGroups
 	}
 	if err := d.DB.SetCPlayChannel(bgCtx, ctx.EffectiveChat.Id, chID); err != nil {
-		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, "❌ "+keyboards.EscapeHTML(err.Error()))
+		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, keyboards.IconHTML(d.Cfg, "error")+" "+keyboards.EscapeHTML(err.Error()))
 		return ext.EndGroups
 	}
 	d.Player.SetCPlayChannel(bgCtx, ctx.EffectiveChat.Id, chID)
-	_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, fmt.Sprintf("📡 Linked channel <code>%d</code> for <code>/cplay</code>.", chID))
+	_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, fmt.Sprintf("%s Linked channel <code>%d</code> for <code>/cplay</code>.", keyboards.IconHTML(d.Cfg, "broadcast"), chID))
 	return ext.EndGroups
 }
 
@@ -333,16 +333,16 @@ func parseBroadcastButtonRow(spec string) ([]gotgbot.InlineKeyboardButton, error
 		}
 		parts := strings.Split(item, "|")
 		if len(parts) < 2 || len(parts) > 3 {
-			return nil, fmt.Errorf(`invalid -btn item %q; use <code>Label | https://...</code>`, item)
+			return nil, fmt.Errorf(`invalid -btn item %q; use <code>Label | https://...</code>`, keyboards.EscapeHTML(item))
 		}
 		label := strings.TrimSpace(parts[0])
 		rawURL := strings.TrimSpace(parts[1])
 		if label == "" {
-			return nil, fmt.Errorf(`button label cannot be empty in %q`, item)
+			return nil, fmt.Errorf(`button label cannot be empty in %q`, keyboards.EscapeHTML(item))
 		}
 		normURL, ok := normalizeBroadcastURL(rawURL)
 		if !ok {
-			return nil, fmt.Errorf(`invalid button URL %q (use https://..., t.me/..., or @username)`, rawURL)
+			return nil, fmt.Errorf(`invalid button URL %q (use https://..., t.me/..., or @username)`, keyboards.EscapeHTML(rawURL))
 		}
 		style := keyboards.StylePrimary
 		if len(parts) == 3 {
@@ -440,18 +440,42 @@ func (d *Deps) sendBroadcastItem(
 		return true
 	}
 
-	bodyHTML := "<blockquote><p>" + strings.ReplaceAll(keyboards.EscapeHTML(cleanText), "\n", "<br/>") + "</p></blockquote>"
-	var rm gotgbot.InputRichMessage
-	if markup != nil && len(markup.InlineKeyboard) > 0 {
-		rm = keyboards.RichCardWithButtons("📢 Announcement", bodyHTML, d.Cfg.BotName(), *markup)
-	} else {
-		rm = keyboards.RichCard("📢 Announcement", bodyHTML, d.Cfg.BotName())
+	return d.sendBroadcastText(b, targetID, cleanText, markup, pin && isGroup)
+}
+
+func (d *Deps) sendBroadcastText(
+	b *gotgbot.Bot,
+	targetID int64,
+	cleanText string,
+	markup *gotgbot.InlineKeyboardMarkup,
+	pin bool,
+) bool {
+	var sendOpts *gotgbot.SendMessageOpts
+	hasMK := markup != nil && len(markup.InlineKeyboard) > 0
+	if hasMK {
+		sendOpts = &gotgbot.SendMessageOpts{ReplyMarkup: *markup}
 	}
-	sent, sErr := keyboards.SendRich(b, targetID, rm, nil, 0, markup)
+	sent, sErr := b.SendMessage(targetID, cleanText, sendOpts)
+	if sErr != nil && hasMK {
+		curMK := *markup
+		if keyboards.ShouldFallbackCustomEmoji(sErr, "") {
+			curMK = keyboards.StripButtonCustomEmojiIDs(curMK)
+			sent, sErr = b.SendMessage(targetID, cleanText, &gotgbot.SendMessageOpts{ReplyMarkup: curMK})
+		}
+		if sErr != nil && isMarkupCopyFallbackErr(sErr) {
+			plainMK := keyboards.StripButtonStyles(curMK)
+			if len(plainMK.InlineKeyboard) > 0 {
+				sent, sErr = b.SendMessage(targetID, cleanText, &gotgbot.SendMessageOpts{ReplyMarkup: plainMK})
+			}
+			if sErr != nil {
+				sent, sErr = b.SendMessage(targetID, cleanText, nil)
+			}
+		}
+	}
 	if sErr != nil {
 		return false
 	}
-	if pin && isGroup && sent != nil {
+	if pin && sent != nil {
 		_, _ = b.PinChatMessage(targetID, sent.MessageId, &gotgbot.PinChatMessageOpts{DisableNotification: true})
 	}
 	return true
@@ -472,14 +496,14 @@ func (d *Deps) GCast(b *gotgbot.Bot, ctx *ext.Context) error {
 		return ext.EndGroups
 	}
 	if !d.Guard.IsSudo(bgCtx, ctx.EffectiveUser.Id) {
-		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, "⛔ Sudo permission required.")
+		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, keyboards.IconHTML(d.Cfg, "ban")+" Sudo permission required.")
 		return ext.EndGroups
 	}
 
 	msg := ctx.EffectiveMessage
 	parsed, parseErr := parseBroadcastArgs(d.extractArgs(ctx))
 	if parseErr != nil {
-		_, _ = d.replyActionQuote(b, msg, "❌ "+parseErr.Error())
+		_, _ = d.replyActionQuote(b, msg, keyboards.IconHTML(d.Cfg, "error")+" "+parseErr.Error())
 		return ext.EndGroups
 	}
 
@@ -488,13 +512,13 @@ func (d *Deps) GCast(b *gotgbot.Bot, ctx *ext.Context) error {
 		return ext.EndGroups
 	}
 	if d.DB == nil {
-		_, _ = d.replyActionQuote(b, msg, "❌ Database is disabled; cannot list broadcast targets.")
+		_, _ = d.replyActionQuote(b, msg, keyboards.IconHTML(d.Cfg, "error")+" Database is disabled; cannot list broadcast targets.")
 		return ext.EndGroups
 	}
 
 	chats, err := d.DB.ListAllChatIDs(bgCtx)
 	if err != nil {
-		_, _ = d.replyActionQuote(b, msg, "❌ Failed listing chats: <code>"+keyboards.EscapeHTML(err.Error())+"</code>")
+		_, _ = d.replyActionQuote(b, msg, keyboards.IconHTML(d.Cfg, "error")+" Failed listing chats: <code>"+keyboards.EscapeHTML(err.Error())+"</code>")
 		return ext.EndGroups
 	}
 	var users []int64
@@ -503,7 +527,7 @@ func (d *Deps) GCast(b *gotgbot.Bot, ctx *ext.Context) error {
 	}
 
 	markup := d.resolveBroadcastMarkup(parsed, msg.ReplyToMessage)
-	status, _ := d.replyRichQuote(b, msg, fmt.Sprintf("📢 Broadcasting to <b>%d</b> chats &amp; <b>%d</b> users...", len(chats), len(users)))
+	status, _ := d.replyRichQuote(b, msg, fmt.Sprintf("%s Broadcasting to <b>%d</b> chats &amp; <b>%d</b> users...", keyboards.IconHTML(d.Cfg, "broadcast"), len(chats), len(users)))
 
 	go func() {
 		sentChats, sentUsers, failed := 0, 0, 0
@@ -528,13 +552,13 @@ func (d *Deps) GCast(b *gotgbot.Bot, ctx *ext.Context) error {
 			table := keyboards.RichTableHTML(
 				[]string{"Target", "Delivered"},
 				[][]string{
-					{"💬 Chats", fmt.Sprintf("<code>%d</code>", sentChats)},
-					{"👤 Users", fmt.Sprintf("<code>%d</code>", sentUsers)},
-					{"⚠️ Failed", fmt.Sprintf("<code>%d</code>", failed)},
+					{keyboards.IconHTML(d.Cfg, "chat") + " Chats", fmt.Sprintf("<code>%d</code>", sentChats)},
+					{keyboards.IconHTML(d.Cfg, "user") + " Users", fmt.Sprintf("<code>%d</code>", sentUsers)},
+					{keyboards.IconHTML(d.Cfg, "warn") + " Failed", fmt.Sprintf("<code>%d</code>", failed)},
 				},
 				"",
 			)
-			_ = d.editRichCard(b, status, "✅ Broadcast Finished", table, d.Cfg.BotName())
+			_ = d.editRichCardIcon(b, status, "ok", "Broadcast Finished", table, d.Cfg.BotName())
 		}
 	}()
 	return ext.EndGroups
@@ -560,10 +584,10 @@ func (d *Deps) BLChat(b *gotgbot.Bot, ctx *ext.Context) error {
 		}
 	}
 	if err := d.DB.BlacklistChat(bgCtx, targetID, ctx.EffectiveUser.Id, reason); err != nil {
-		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, "❌ "+keyboards.EscapeHTML(err.Error()))
+		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, keyboards.IconHTML(d.Cfg, "error")+" "+keyboards.EscapeHTML(err.Error()))
 		return ext.EndGroups
 	}
-	_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, fmt.Sprintf("🚫 Blacklisted chat <code>%d</code>.", targetID))
+	_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, fmt.Sprintf("%s Blacklisted chat <code>%d</code>.", keyboards.IconHTML(d.Cfg, "ban"), targetID))
 	return ext.EndGroups
 }
 
@@ -580,11 +604,11 @@ func (d *Deps) UnBLChat(b *gotgbot.Bot, ctx *ext.Context) error {
 		}
 	}
 	if err := d.DB.UnblacklistChat(bgCtx, targetID); err != nil {
-		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, "❌ "+keyboards.EscapeHTML(err.Error()))
+		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, keyboards.IconHTML(d.Cfg, "error")+" "+keyboards.EscapeHTML(err.Error()))
 		return ext.EndGroups
 	}
 	d.Guard.InvalidateChat(targetID)
-	_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, fmt.Sprintf("✅ Unblacklisted chat <code>%d</code>.", targetID))
+	_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, fmt.Sprintf("%s Unblacklisted chat <code>%d</code>.", keyboards.IconHTML(d.Cfg, "ok"), targetID))
 	return ext.EndGroups
 }
 
@@ -596,11 +620,11 @@ func (d *Deps) BLChats(b *gotgbot.Bot, ctx *ext.Context) error {
 	}
 	rows, err := d.DB.ListBlacklistedChats(bgCtx)
 	if err != nil {
-		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, "❌ "+keyboards.EscapeHTML(err.Error()))
+		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, keyboards.IconHTML(d.Cfg, "error")+" "+keyboards.EscapeHTML(err.Error()))
 		return ext.EndGroups
 	}
 	if len(rows) == 0 {
-		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, "✅ No blacklisted chats.")
+		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, keyboards.IconHTML(d.Cfg, "ok")+" No blacklisted chats.")
 		return ext.EndGroups
 	}
 	var sb strings.Builder
@@ -609,7 +633,7 @@ func (d *Deps) BLChats(b *gotgbot.Bot, ctx *ext.Context) error {
 		sb.WriteString(fmt.Sprintf("<li><p><code>%d</code> %s</p></li>\n", r.ChatID, keyboards.EscapeHTML(r.Reason)))
 	}
 	sb.WriteString("</ul>")
-	_, _ = d.replyRichCard(b, ctx.EffectiveMessage, "🚫 Blacklisted Chats", sb.String(), d.Cfg.BotName())
+	_, _ = d.replyRichCardIcon(b, ctx.EffectiveMessage, "ban", "Blacklisted Chats", sb.String(), d.Cfg.BotName())
 	return ext.EndGroups
 }
 
@@ -625,11 +649,11 @@ func (d *Deps) BlockUser(b *gotgbot.Bot, ctx *ext.Context) error {
 		return ext.EndGroups
 	}
 	if err := d.DB.BlacklistUser(bgCtx, targetID, ctx.EffectiveUser.Id, ""); err != nil {
-		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, "❌ "+keyboards.EscapeHTML(err.Error()))
+		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, keyboards.IconHTML(d.Cfg, "error")+" "+keyboards.EscapeHTML(err.Error()))
 		return ext.EndGroups
 	}
 	d.Guard.InvalidateUser(targetID)
-	_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, fmt.Sprintf("⛔ Blocked user <code>%d</code>.", targetID))
+	_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, fmt.Sprintf("%s Blocked user <code>%d</code>.", keyboards.IconHTML(d.Cfg, "ban"), targetID))
 	return ext.EndGroups
 }
 
@@ -645,11 +669,11 @@ func (d *Deps) UnblockUser(b *gotgbot.Bot, ctx *ext.Context) error {
 		return ext.EndGroups
 	}
 	if err := d.DB.UnblacklistUser(bgCtx, targetID); err != nil {
-		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, "❌ "+keyboards.EscapeHTML(err.Error()))
+		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, keyboards.IconHTML(d.Cfg, "error")+" "+keyboards.EscapeHTML(err.Error()))
 		return ext.EndGroups
 	}
 	d.Guard.InvalidateUser(targetID)
-	_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, fmt.Sprintf("✅ Unblocked user <code>%d</code>.", targetID))
+	_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, fmt.Sprintf("%s Unblocked user <code>%d</code>.", keyboards.IconHTML(d.Cfg, "ok"), targetID))
 	return ext.EndGroups
 }
 
@@ -661,11 +685,11 @@ func (d *Deps) BlockedUsers(b *gotgbot.Bot, ctx *ext.Context) error {
 	}
 	rows, err := d.DB.ListBlacklistedUsers(bgCtx)
 	if err != nil {
-		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, "❌ "+keyboards.EscapeHTML(err.Error()))
+		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, keyboards.IconHTML(d.Cfg, "error")+" "+keyboards.EscapeHTML(err.Error()))
 		return ext.EndGroups
 	}
 	if len(rows) == 0 {
-		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, "✅ No blocked users.")
+		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, keyboards.IconHTML(d.Cfg, "ok")+" No blocked users.")
 		return ext.EndGroups
 	}
 	var sb strings.Builder
@@ -674,7 +698,7 @@ func (d *Deps) BlockedUsers(b *gotgbot.Bot, ctx *ext.Context) error {
 		sb.WriteString(fmt.Sprintf("<li><p><code>%d</code></p></li>\n", r.UserID))
 	}
 	sb.WriteString("</ul>")
-	_, _ = d.replyRichCard(b, ctx.EffectiveMessage, "⛔ Blocked Users", sb.String(), d.Cfg.BotName())
+	_, _ = d.replyRichCardIcon(b, ctx.EffectiveMessage, "ban", "Blocked Users", sb.String(), d.Cfg.BotName())
 	return ext.EndGroups
 }
 
@@ -687,15 +711,15 @@ func (d *Deps) GBan(b *gotgbot.Bot, ctx *ext.Context) error {
 	arg := d.extractArgs(ctx)
 	targetID, _ := d.resolveTargetUserID(ctx.EffectiveMessage, arg)
 	if targetID <= 0 || d.Guard.IsSudo(bgCtx, targetID) {
-		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, "⚠️ Specify a valid non-sudo user ID or reply to them.")
+		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, keyboards.IconHTML(d.Cfg, "warn")+" Specify a valid non-sudo user ID or reply to them.")
 		return ext.EndGroups
 	}
 	if err := d.DB.GBanUser(bgCtx, targetID, ctx.EffectiveUser.Id, arg); err != nil {
-		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, "❌ "+keyboards.EscapeHTML(err.Error()))
+		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, keyboards.IconHTML(d.Cfg, "error")+" "+keyboards.EscapeHTML(err.Error()))
 		return ext.EndGroups
 	}
 	d.Guard.InvalidateUser(targetID)
-	_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, fmt.Sprintf("🔨 Globally banned user <code>%d</code>.", targetID))
+	_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, fmt.Sprintf("%s Globally banned user <code>%d</code>.", keyboards.IconHTML(d.Cfg, "ban"), targetID))
 	return ext.EndGroups
 }
 
@@ -711,11 +735,11 @@ func (d *Deps) UnGBan(b *gotgbot.Bot, ctx *ext.Context) error {
 		return ext.EndGroups
 	}
 	if err := d.DB.UnGBanUser(bgCtx, targetID); err != nil {
-		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, "❌ "+keyboards.EscapeHTML(err.Error()))
+		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, keyboards.IconHTML(d.Cfg, "error")+" "+keyboards.EscapeHTML(err.Error()))
 		return ext.EndGroups
 	}
 	d.Guard.InvalidateUser(targetID)
-	_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, fmt.Sprintf("✅ Globally unbanned user <code>%d</code>.", targetID))
+	_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, fmt.Sprintf("%s Globally unbanned user <code>%d</code>.", keyboards.IconHTML(d.Cfg, "ok"), targetID))
 	return ext.EndGroups
 }
 
@@ -727,11 +751,11 @@ func (d *Deps) GBanned(b *gotgbot.Bot, ctx *ext.Context) error {
 	}
 	rows, err := d.DB.ListGBannedUsers(bgCtx)
 	if err != nil {
-		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, "❌ "+keyboards.EscapeHTML(err.Error()))
+		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, keyboards.IconHTML(d.Cfg, "error")+" "+keyboards.EscapeHTML(err.Error()))
 		return ext.EndGroups
 	}
 	if len(rows) == 0 {
-		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, "✅ No globally banned users.")
+		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, keyboards.IconHTML(d.Cfg, "ok")+" No globally banned users.")
 		return ext.EndGroups
 	}
 	var sb strings.Builder
@@ -740,7 +764,7 @@ func (d *Deps) GBanned(b *gotgbot.Bot, ctx *ext.Context) error {
 		sb.WriteString(fmt.Sprintf("<li><p><code>%d</code></p></li>\n", r.UserID))
 	}
 	sb.WriteString("</ul>")
-	_, _ = d.replyRichCard(b, ctx.EffectiveMessage, "🔨 Globally Banned Users", sb.String(), d.Cfg.BotName())
+	_, _ = d.replyRichCardIcon(b, ctx.EffectiveMessage, "ban", "Globally Banned Users", sb.String(), d.Cfg.BotName())
 	return ext.EndGroups
 }
 
@@ -756,11 +780,11 @@ func (d *Deps) AddSudo(b *gotgbot.Bot, ctx *ext.Context) error {
 		return ext.EndGroups
 	}
 	if err := d.DB.AddSudo(bgCtx, targetID, ctx.EffectiveUser.Id); err != nil {
-		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, "❌ "+keyboards.EscapeHTML(err.Error()))
+		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, keyboards.IconHTML(d.Cfg, "error")+" "+keyboards.EscapeHTML(err.Error()))
 		return ext.EndGroups
 	}
 	d.Guard.InvalidateUser(targetID)
-	_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, fmt.Sprintf("👑 Added sudo user <code>%d</code>.", targetID))
+	_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, fmt.Sprintf("%s Added sudo user <code>%d</code>.", keyboards.IconHTML(d.Cfg, "crown"), targetID))
 	return ext.EndGroups
 }
 
@@ -776,64 +800,10 @@ func (d *Deps) DelSudo(b *gotgbot.Bot, ctx *ext.Context) error {
 		return ext.EndGroups
 	}
 	if err := d.DB.RemoveSudo(bgCtx, targetID); err != nil {
-		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, "❌ "+keyboards.EscapeHTML(err.Error()))
+		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, keyboards.IconHTML(d.Cfg, "error")+" "+keyboards.EscapeHTML(err.Error()))
 		return ext.EndGroups
 	}
 	d.Guard.InvalidateUser(targetID)
-	_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, fmt.Sprintf("🗑 Removed sudo user <code>%d</code>.", targetID))
-	return ext.EndGroups
-}
-
-// Admins lists all group administrators with bubble navigation buttons.
-func (d *Deps) Admins(b *gotgbot.Bot, ctx *ext.Context) error {
-	bgCtx := context.Background()
-	if !d.enforce(bgCtx, b, ctx) {
-		return ext.EndGroups
-	}
-	if ctx.EffectiveChat.Type == "private" {
-		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, "⚠️ Use this command inside a group.")
-		return ext.EndGroups
-	}
-	admins, err := b.GetChatAdministrators(ctx.EffectiveChat.Id, nil)
-	if err != nil {
-		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, "❌ "+keyboards.EscapeHTML(err.Error()))
-		return ext.EndGroups
-	}
-	var sb strings.Builder
-	sb.WriteString("<ul>\n")
-	for _, m := range admins {
-		u := m.GetUser()
-		if u.IsBot {
-			continue
-		}
-		sb.WriteString(fmt.Sprintf("<li><p>%s (<code>%d</code>)</p></li>\n", keyboards.MentionHTML(u.Id, u.FirstName), u.Id))
-	}
-	sb.WriteString("</ul>")
-	rm, mk := keyboards.AdminsRichCard(d.Cfg.BotName(), sb.String())
-	_, _ = d.replyRich(b, ctx.EffectiveMessage, rm, nil, &mk)
-	return ext.EndGroups
-}
-
-// ChatInfo displays group statistics and settings in a Rich Table with bubble buttons.
-func (d *Deps) ChatInfo(b *gotgbot.Bot, ctx *ext.Context) error {
-	bgCtx := context.Background()
-	if !d.enforce(bgCtx, b, ctx) {
-		return ext.EndGroups
-	}
-	chat := ctx.EffectiveChat
-	count, _ := b.GetChatMemberCount(chat.Id, nil)
-	cs, _ := d.DB.GetOrCreateChat(bgCtx, chat.Id, chat.Title, d.Cfg.AutoplayDefault)
-
-	playMode := "everyone"
-	loop := "off"
-	autoplay := false
-	if cs != nil {
-		playMode = cs.PlayMode
-		loop = string(cs.LoopMode)
-		autoplay = cs.Autoplay
-	}
-
-	rm, mk := keyboards.ChatInfoRichCard(d.Cfg.BotName(), chat.Title, chat.Id, int(count), playMode, loop, autoplay)
-	_, _ = d.replyRich(b, ctx.EffectiveMessage, rm, nil, &mk)
+	_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, fmt.Sprintf("%s Removed sudo user <code>%d</code>.", keyboards.IconHTML(d.Cfg, "trash"), targetID))
 	return ext.EndGroups
 }

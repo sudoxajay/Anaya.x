@@ -12,14 +12,38 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
 var ffmpegDurationRe = regexp.MustCompile(`Duration:\s*(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?`)
 
+var (
+	ffmpegCacheMu sync.Mutex
+	ffmpegCache   = make(map[string]ffmpegRuntimeCache)
+)
+
+type ffmpegRuntimeCache struct {
+	binPath     string
+	versionLine string
+	checkedAt   time.Time
+}
+
+const ffmpegCacheTTL = 10 * time.Minute
+
 // EnsureFFmpegRuntime resolves the ffmpeg binary, wires Heroku apt/vendor library paths into
-// PATH and LD_LIBRARY_PATH when present, and verifies `ffmpeg -version` succeeds.
+// PATH and LD_LIBRARY_PATH when present, and verifies `ffmpeg -version` succeeds (cached for 10m).
 func EnsureFFmpegRuntime(configured string) (binPath, versionLine string, err error) {
+	cacheKey := strings.TrimSpace(configured)
+	if cacheKey == "" {
+		cacheKey = "ffmpeg"
+	}
+	ffmpegCacheMu.Lock()
+	if ent, ok := ffmpegCache[cacheKey]; ok && time.Since(ent.checkedAt) < ffmpegCacheTTL {
+		ffmpegCacheMu.Unlock()
+		return ent.binPath, ent.versionLine, nil
+	}
+	ffmpegCacheMu.Unlock()
 	addEnvDirs("PATH", []string{"/app/vendor/ffmpeg/bin", "/app/.apt/usr/bin"})
 	libDirs := collectSharedLibDirs([]string{"/app/vendor/ffmpeg/lib", "/app/.apt/usr/lib", "/app/.apt/lib"})
 	addEnvDirs("LD_LIBRARY_PATH", libDirs)
@@ -41,6 +65,13 @@ func EnsureFFmpegRuntime(configured string) (binPath, versionLine string, err er
 		}
 		return binPath, "", runErr
 	}
+	ffmpegCacheMu.Lock()
+	ffmpegCache[cacheKey] = ffmpegRuntimeCache{
+		binPath:     binPath,
+		versionLine: versionLine,
+		checkedAt:   time.Now(),
+	}
+	ffmpegCacheMu.Unlock()
 	return binPath, versionLine, nil
 }
 
@@ -80,13 +111,17 @@ func DiagnoseFFmpegFile(ffmpegPath, filePath string) string {
 	return ""
 }
 
-// VerifyPlayableMedia checks that filePath is readable audio/video when a working ffmpeg binary
-// exists on the host. If ffmpeg is absent or broken on the host, it returns nil so callers don't
-// delete valid downloaded tracks due to a host binary issue.
-func VerifyPlayableMedia(filePath, ffmpegPath string) error {
+// MediaHasVideoStream reports whether filePath actually contains a video stream.
+// known is false when no usable ffmpeg/ffprobe exists on the host: in that case
+// callers must not reject a track just because the check could not run.
+func MediaHasVideoStream(filePath, ffmpegPath string) (hasVideo, known bool) {
+	stringsTrim := strings.TrimSpace(filePath)
+	if stringsTrim == "" {
+		return false, false
+	}
 	bin, _, verErr := EnsureFFmpegRuntime(ffmpegPath)
 	if verErr != nil {
-		return nil
+		return false, false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
@@ -97,32 +132,129 @@ func VerifyPlayableMedia(filePath, ffmpegPath string) error {
 			ctx,
 			ffprobeBin,
 			"-v", "error",
-			"-select_streams", "a:0",
+			"-select_streams", "v:0",
 			"-show_entries", "stream=codec_type",
 			"-of", "csv=p=0",
 			filePath,
 		).CombinedOutput()
-		trimmed := strings.TrimSpace(string(out))
-		if pErr == nil && strings.Contains(strings.ToLower(trimmed), "audio") {
-			return nil
+		trimmed := strings.ToLower(strings.TrimSpace(string(out)))
+		if pErr == nil {
+			return strings.Contains(trimmed, "video"), true
 		}
-		if pErr == nil && trimmed == "" {
-			return errors.New("downloaded file contains no audio stream")
+		// ffprobe failed or is inconclusive; try the ffmpeg stream listing.
+	}
+
+	// ffprobe missing or inconclusive: fall back to `ffmpeg -i` stream listing.
+	// Note: `ffmpeg -i <file>` with no output always exits non-zero (exit status 1),
+	// so determine `known` from parsed container markers rather than runErr.
+	out, _ := exec.CommandContext(ctx, bin, "-hide_banner", "-i", filePath).CombinedOutput()
+	text := strings.ToLower(string(out))
+	if strings.Contains(text, "video:") {
+		return true, true
+	}
+	if strings.Contains(text, "stream #") || strings.Contains(text, "input #0") {
+		return false, true
+	}
+	return false, false
+}
+
+// VerifyVideoStream rejects an audio-only file that was requested as video.
+// It is a no-op when the host cannot run ffmpeg, mirroring VerifyPlayableMedia.
+func VerifyVideoStream(filePath, ffmpegPath string) error {
+	hasVideo, known := MediaHasVideoStream(filePath, ffmpegPath)
+	if !known {
+		return nil
+	}
+	if !hasVideo {
+		return errors.New("downloaded file contains no video stream (audio-only response)")
+	}
+	return nil
+}
+
+// VerifyPlayableMedia checks that filePath is readable audio/video when a working ffmpeg binary
+// exists on the host. If ffmpeg is absent or broken on the host, it returns nil so callers don't
+// delete valid downloaded tracks due to a host binary issue.
+func VerifyPlayableMedia(filePath, ffmpegPath string) error {
+	_, err := VerifyAndProbeDuration(filePath, ffmpegPath)
+	return err
+}
+
+// VerifyAndProbeDuration verifies that filePath contains a readable audio stream and parses
+// its duration in a single ffprobe invocation when available.
+func VerifyAndProbeDuration(filePath, ffmpegPath string) (int, error) {
+	return VerifyAndProbeMedia(filePath, ffmpegPath, false)
+}
+
+// VerifyAndProbeMedia verifies that filePath contains a readable audio stream (and a video stream
+// when requireVideo is true) and parses its duration in a single ffprobe invocation when available.
+func VerifyAndProbeMedia(filePath, ffmpegPath string, requireVideo bool) (int, error) {
+	bin, _, verErr := EnsureFFmpegRuntime(ffmpegPath)
+	if verErr != nil {
+		return 0, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+
+	ffprobeBin := deriveFFprobePath(bin)
+	if _, lpErr := exec.LookPath(ffprobeBin); lpErr == nil {
+		args := []string{
+			"-v", "error",
+			"-show_entries", "stream=codec_type:format=duration",
+			"-of", "default=noprint_wrappers=1:nokey=0",
+		}
+		if !requireVideo {
+			args = append([]string{"-v", "error", "-select_streams", "a:0"}, args[2:]...)
+		}
+		args = append(args, filePath)
+		out, pErr := exec.CommandContext(ctx, ffprobeBin, args...).CombinedOutput()
+		trimmed := strings.TrimSpace(string(out))
+		if pErr == nil {
+			hasAudio := false
+			hasVideo := false
+			durSec := 0
+			for _, line := range strings.Split(trimmed, "\n") {
+				line = strings.TrimSpace(line)
+				switch {
+				case strings.HasPrefix(line, "codec_type="):
+					ct := strings.TrimPrefix(line, "codec_type=")
+					if strings.EqualFold(ct, "audio") {
+						hasAudio = true
+					} else if strings.EqualFold(ct, "video") {
+						hasVideo = true
+					}
+				case strings.HasPrefix(line, "duration="):
+					if f, err := strconv.ParseFloat(strings.TrimSpace(strings.TrimPrefix(line, "duration=")), 64); err == nil && f > 0 {
+						durSec = int(math.Round(f))
+					}
+				}
+			}
+			if !hasAudio {
+				return 0, errors.New("downloaded file contains no audio stream")
+			}
+			if requireVideo && !hasVideo {
+				return 0, errors.New("downloaded file contains no video stream")
+			}
+			return durSec, nil
 		}
 		if pErr != nil && trimmed != "" {
-			return fmt.Errorf("invalid media file: %s", compactDiagText(trimmed))
+			return 0, fmt.Errorf("invalid media file: %s", compactDiagText(trimmed))
 		}
 	}
 
-	out, runErr := exec.CommandContext(ctx, bin, "-hide_banner", "-v", "error", "-i", filePath, "-map", "0:a:0", "-t", "0.1", "-f", "null", "-").CombinedOutput()
+	args := []string{"-hide_banner", "-v", "error", "-i", filePath, "-map", "0:a:0"}
+	if requireVideo {
+		args = append(args, "-map", "0:v:0")
+	}
+	args = append(args, "-t", "0.1", "-f", "null", "-")
+	out, runErr := exec.CommandContext(ctx, bin, args...).CombinedOutput()
 	if runErr != nil {
 		msg := compactDiagText(string(out))
 		if msg == "" {
 			msg = runErr.Error()
 		}
-		return fmt.Errorf("invalid media file: %s", msg)
+		return 0, fmt.Errorf("invalid media file: %s", msg)
 	}
-	return nil
+	return 0, nil
 }
 
 func collectSharedLibDirs(roots []string) []string {

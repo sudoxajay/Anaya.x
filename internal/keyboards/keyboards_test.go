@@ -47,7 +47,7 @@ func TestStartAndPlayerUseDynamicBotNameAndDevButton(t *testing.T) {
 		t.Fatalf("start rich message missing description card: %s", rm.Html)
 	}
 	if !strings.Contains(rm.Html, "MY CUSTOM BOT  •  MUSIC") ||
-		!strings.Contains(rm.Html, "⚡ <code>A NEW SOUND EXPERIENCE</code>") ||
+		!strings.Contains(rm.Html, "⌁ <code>A NEW SOUND EXPERIENCE</code>") ||
 		!strings.Contains(rm.Html, "<code>BORN TO PLAY MUSIC</code>") {
 		t.Fatalf("start rich message missing dynamic brand/tagline lines: %s", rm.Html)
 	}
@@ -68,25 +68,51 @@ func TestStartAndPlayerUseDynamicBotNameAndDevButton(t *testing.T) {
 	}
 
 	startMarkup := StartMarkup(cfg)
-	foundDev := false
+	foundAddGroup, foundUpdates, foundSupport, foundDev, foundSource, foundHelp := false, false, false, false, false, false
 	for _, row := range startMarkup.InlineKeyboard {
 		for _, btn := range row {
-			if btn.CallbackData == "dev:info" || strings.Contains(btn.Text, "𝗗𝗘𝗩𝗘𝗟𝗢𝗣𝗘𝗥") {
+			switch {
+			case strings.Contains(btn.Text, "Add Me"):
+				foundAddGroup = true
+				if btn.Style != StyleDanger {
+					t.Fatalf("expected Add Me button style danger, got %q", btn.Style)
+				}
+			case btn.Text == "Updates":
+				foundUpdates = true
+				if btn.Style != StyleSuccess {
+					t.Fatalf("expected Updates button style success, got %q", btn.Style)
+				}
+			case btn.Text == "Support":
+				foundSupport = true
+				if btn.Style != StyleSuccess {
+					t.Fatalf("expected Support button style success, got %q", btn.Style)
+				}
+			case btn.CallbackData == "dev:info" || strings.Contains(btn.Text, "𝗗𝗘𝗩𝗘𝗟𝗢𝗣𝗘𝗥"):
 				foundDev = true
 				if btn.CallbackData != "dev:info" {
 					t.Fatalf("expected DEV callback dev:info when OWNER_URL empty, got %q", btn.CallbackData)
 				}
-				if btn.Style != StyleDanger {
-					t.Fatalf("expected DEV button style danger, got %q", btn.Style)
+				if btn.Style != StyleSuccess {
+					t.Fatalf("expected DEV button style success, got %q", btn.Style)
+				}
+			case btn.CallbackData == "source:contact":
+				foundSource = true
+				if btn.Style != StyleSuccess {
+					t.Fatalf("expected Source Code button style success, got %q", btn.Style)
+				}
+			case btn.CallbackData == "help:page:1":
+				foundHelp = true
+				if btn.Style != "" {
+					t.Fatalf("expected Help & Commands default dark style '', got %q", btn.Style)
 				}
 			}
-			if strings.Contains(strings.ToLower(btn.Text), "vcless") {
+			if strings.Contains(strings.ToLower(btn.Text), "vcless") || strings.Contains(strings.ToLower(btn.Text), "vc-less") {
 				t.Fatalf("unexpected VCless button found: %s", btn.Text)
 			}
 		}
 	}
-	if !foundDev {
-		t.Fatal("DEV button not found in StartMarkup")
+	if !foundAddGroup || !foundUpdates || !foundSupport || !foundDev || !foundSource || !foundHelp {
+		t.Fatalf("missing StartMarkup buttons: add=%v updates=%v support=%v dev=%v src=%v help=%v", foundAddGroup, foundUpdates, foundSupport, foundDev, foundSource, foundHelp)
 	}
 	for _, row := range startMarkup.InlineKeyboard {
 		for _, btn := range row {
@@ -110,15 +136,15 @@ func TestStartAndPlayerUseDynamicBotNameAndDevButton(t *testing.T) {
 		t.Fatal("expected Source Code contact callback button")
 	}
 	cfg.WebsiteURL = "https://example.com"
-	foundSource := false
+	foundSourceWithWebsite := false
 	for _, row := range StartMarkup(cfg).InlineKeyboard {
 		for _, btn := range row {
 			if btn.Text == "Source Code" && btn.CallbackData == "source:contact" {
-				foundSource = true
+				foundSourceWithWebsite = true
 			}
 		}
 	}
-	if !foundSource {
+	if !foundSourceWithWebsite {
 		t.Fatal("Source Code callback button missing when WEBSITE_URL is configured")
 	}
 	cfg.WebsiteURL = ""
@@ -148,11 +174,29 @@ func TestStartAndPlayerUseDynamicBotNameAndDevButton(t *testing.T) {
 	if len(npMarkup.InlineKeyboard) != 4 || len(npMarkup.InlineKeyboard[1]) != 4 {
 		t.Fatalf("expected 4 rows on NowPlayingMarkup (bar, controls, autoplay, close), got %d", len(npMarkup.InlineKeyboard))
 	}
-	if gotAP := npMarkup.InlineKeyboard[2][0]; gotAP.CallbackData != "player:autoplay" || gotAP.Style != StyleSuccess {
-		t.Fatalf("expected green autoplay row, got %+v", gotAP)
+	wantBar := "» •।।||।|॥||||॥।|॥।|।|॥||||॥।|॥।• 3:05"
+	if gotBar := npMarkup.InlineKeyboard[0][0].Text; gotBar != wantBar {
+		t.Fatalf("unexpected static waveform bar %q, want %q", gotBar, wantBar)
 	}
-	if gotClose := npMarkup.InlineKeyboard[3][0].Text; gotClose != "Close" {
-		t.Fatalf("expected Close button label 'Close', got %q", gotClose)
+	if ProgressBar(99, 185) != ProgressBar(0, 185) {
+		t.Fatalf("expected static waveform ProgressBar invariant to elapsed seconds")
+	}
+	if gotLive := ProgressBar(0, 0); gotLive != "» •।।||।|॥||||॥।|॥।|।|॥||||॥।|॥।• LIVE" {
+		t.Fatalf("unexpected LIVE ProgressBar: %q", gotLive)
+	}
+	if barStyle := npMarkup.InlineKeyboard[0][0].Style; barStyle != "" {
+		t.Fatalf("expected dark/default waveform row style '', got %q", barStyle)
+	}
+	for i, ctrl := range npMarkup.InlineKeyboard[1] {
+		if ctrl.Style != StyleSuccess {
+			t.Fatalf("expected green control button at index %d, got %+v", i, ctrl)
+		}
+	}
+	if gotAP := npMarkup.InlineKeyboard[2][0]; gotAP.CallbackData != "player:autoplay" || gotAP.Style != StyleDanger {
+		t.Fatalf("expected red autoplay row, got %+v", gotAP)
+	}
+	if gotClose := npMarkup.InlineKeyboard[3][0]; gotClose.Text != "Close" || gotClose.Style != StylePrimary {
+		t.Fatalf("expected blue Close button, got %+v", gotClose)
 	}
 	for _, row := range npMarkup.InlineKeyboard {
 		for _, btn := range row {
@@ -186,7 +230,7 @@ func TestHelpPaginationAndRichTables(t *testing.T) {
 		SupportURL: "https://t.me/AnayaSupport",
 		UpdatesURL: "https://t.me/AnayaUpdates",
 	}
-	for page := 1; page <= 3; page++ {
+	for page := 1; page <= 2; page++ {
 		mk := HelpPageMarkup(cfg, page)
 		if len(mk.InlineKeyboard) != 6 {
 			t.Fatalf("page %d expected 6 keyboard rows, got %d", page, len(mk.InlineKeyboard))
@@ -574,7 +618,7 @@ func TestLoggerCardsAndISTFormatting(t *testing.T) {
 		Timestamp: ts,
 	})
 	for _, want := range []string{
-		"🤖 ʙσᴛ ʀєᴍσᴠєᴅ ғʀσᴍ ɢʀσᴜᴘ",
+		"◈ ʙσᴛ ʀєᴍσᴠєᴅ ғʀσᴍ ɢʀσᴜᴘ",
 		"ɢʀσᴜᴘ ηᴧᴍє: Soul &lt;Music&gt; &amp; Chill",
 		"ɢʀσᴜᴘ ɪᴅ: <code>-1008730926868</code>",
 		"ɢʀσᴜᴘ ᴜsєʀηᴧᴍє: N/A",
@@ -613,7 +657,7 @@ func TestLoggerCardsAndISTFormatting(t *testing.T) {
 		Timestamp: ts,
 	})
 	for _, want := range []string{
-		"🤖 ʙσᴛ ᴧᴅᴅєᴅ ᴛσ ɢʀσᴜᴘ",
+		"◈ ʙσᴛ ᴧᴅᴅєᴅ ᴛσ ɢʀσᴜᴘ",
 		"ɢʀσᴜᴘ ᴜsєʀηᴧᴍє: @AnayaClub",
 		`ᴧᴅᴅєᴅ ʙʏ: <a href="tg://user?id=998877">Ravi</a>`,
 		"ᴜsєʀ ᴜsєʀηᴧᴍє: N/A",
@@ -647,15 +691,15 @@ func TestLoggerCardsAndISTFormatting(t *testing.T) {
 		Timestamp: ts,
 	})
 	for _, want := range []string{
-		"✨ ANAYA MUSIC • sᴛᴧʀᴛ ʟσɢ",
-		"🚀 ʙσᴛ sᴛᴧʀᴛєᴅ ɪη ᴘᴍ",
-		`👤 <b>ηᴧᴍє:</b> <a href="tg://user?id=55443322">Priya &lt;3</a>`,
-		"🆔 <b>ᴜsєʀ ɪᴅ:</b> <code>55443322</code>",
-		"🔗 <b>ᴜsєʀηᴧᴍє:</b> @priya_music",
-		"🌐 <b>ʟᴧηɢᴜᴧɢє:</b> <code>EN</code>",
-		"💎 <b>ᴘʀєᴍɪᴜᴍ:</b> ✨ Yes",
-		"🏷 <b>ᴘᴧʏʟσᴧᴅ:</b> <code>room_42</code>",
-		"🕒 <b>ᴛɪᴍє:</b> <code>03 Dec 2026 • 05:26</code>",
+		"✦ ANAYA MUSIC • sᴛᴧʀᴛ ʟσɢ",
+		"▸ ʙσᴛ sᴛᴧʀᴛєᴅ ɪη ᴘᴍ",
+		`• <b>ηᴧᴍє:</b> <a href="tg://user?id=55443322">Priya &lt;3</a>`,
+		"# <b>ᴜsєʀ ɪᴅ:</b> <code>55443322</code>",
+		"↗ <b>ᴜsєʀηᴧᴍє:</b> @priya_music",
+		"◎ <b>ʟᴧηɢᴜᴧɢє:</b> <code>EN</code>",
+		"◆ <b>ᴘʀєᴍɪᴜᴍ:</b> ✦ Yes",
+		"# <b>ᴘᴧʏʟσᴧᴅ:</b> <code>room_42</code>",
+		"◷ <b>ᴛɪᴍє:</b> <code>03 Dec 2026 • 05:26</code>",
 	} {
 		if !strings.Contains(startRM.Html, want) {
 			t.Fatalf("start log card missing %q in HTML:\n%s", want, startRM.Html)
@@ -670,7 +714,7 @@ func TestLoggerCardsAndISTFormatting(t *testing.T) {
 		User:      &gotgbot.User{Id: 101, FirstName: "Guest"},
 		Timestamp: ts,
 	})
-	if strings.Contains(noUserRM.Html, "ᴘᴧʏʟσᴧᴅ") || !strings.Contains(noUserRM.Html, "🔗 <b>ᴜsєʀηᴧᴍє:</b> N/A") || !strings.Contains(noUserRM.Html, "💎 <b>ᴘʀєᴍɪᴜᴍ:</b> No") {
+	if strings.Contains(noUserRM.Html, "ᴘᴧʏʟσᴧᴅ") || !strings.Contains(noUserRM.Html, "↗ <b>ᴜsєʀηᴧᴍє:</b> N/A") || !strings.Contains(noUserRM.Html, "◆ <b>ᴘʀєᴍɪᴜᴍ:</b> No") {
 		t.Fatalf("unexpected minimal start log card: %s", noUserRM.Html)
 	}
 	if len(noUserMK.InlineKeyboard) != 1 || len(noUserMK.InlineKeyboard[0]) != 1 || noUserMK.InlineKeyboard[0][0].CopyText == nil {

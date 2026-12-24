@@ -62,7 +62,7 @@ func (d *Deps) sendGroupMembershipLog(b *gotgbot.Bot, ev keyboards.GroupMembersh
 	if b == nil || d.Cfg == nil || d.Cfg.LogGroupID == 0 {
 		return
 	}
-	rm, mk := keyboards.GroupMembershipLogRichCard(ev)
+	rm, mk := keyboards.GroupMembershipLogRichCardFor(d.Cfg, ev)
 	if _, err := keyboards.SendRich(b, d.Cfg.LogGroupID, rm, nil, 0, &mk); err != nil {
 		d.logWarn("failed sending group membership log", "log_group_id", d.Cfg.LogGroupID, "chat_id", ev.Chat.Id, "added", ev.Added, "error", err)
 	}
@@ -80,7 +80,7 @@ func (d *Deps) sendStartLog(b *gotgbot.Bot, user *gotgbot.User, startArg string,
 	if d == nil || b == nil || d.Cfg == nil || d.Cfg.LogGroupID == 0 || user == nil || user.Id <= 0 || user.IsBot {
 		return
 	}
-	rm, mk := keyboards.StartLogRichCard(keyboards.StartLogEvent{
+	rm, mk := keyboards.StartLogRichCardFor(d.Cfg, keyboards.StartLogEvent{
 		BotName:   d.Cfg.BotName(),
 		User:      user,
 		StartArg:  startArg,

@@ -2,6 +2,7 @@ package music
 
 import (
 	"math/rand/v2"
+	"sort"
 	"strings"
 	"unicode"
 )
@@ -42,13 +43,17 @@ var genreRules = []tagRule{
 	{tag: "devotional", terms: []string{"bhajan", "aarti", "chalisa", "mantra", "kirtan", "shabad", "gurbani", "naat", "qawwali", "bhakti", "stotra", "shiv tandav"}},
 	{tag: "classical", terms: []string{"classical", "sitar", "tabla", "raga", "ghazal", "hindustani", "carnatic", "orchestra", "symphony"}},
 	{tag: "punjabi", terms: []string{"punjabi", "sidhu moose wala", "moose wala", "ap dhillon", "karan aujla", "diljit dosanjh", "shubh", "ammy virk", "gippy grewal", "hardy sandhu", "harrdy sandhu", "jass manak", "guru randhawa", "b praak", "jaani", "babbu maan", "talwiinder", "cheema y", "arpit bala", "arjan dhillon", "amrinder gill", "satinder sartaj", "hustinder", "navaan sandhu", "prophec", "the prophec", "nirvair pannu", "gurinder gill", "khan bhaini", "parmish verma", "prem dhillon", "juss", "ikky", "speed records", "white hill", "desi melodies", "geet mp3"}},
+	{tag: "bhojpuri", terms: []string{"bhojpuri", "khesari lal", "pawan singh", "dinesh lal yadav", "nirahua", "akansha dubey", "neelkamal singh", "ankush raja", "arvind akela", "khesari", "wave music bhojpuri"}},
 	{tag: "haryanvi", terms: []string{"haryanvi", "masoom sharma", "sapna choudhary", "renuka panwar", "gulzaar chhaniwala", "kp kundu", "dhanda nyoliwala", "raju punjabi", "khasa aala chahar", "ajay hooda", "amit saini rohtakiya", "bintu pabra", "ndj film"}},
+	{tag: "marathi", terms: []string{"marathi", "ajay atul", "ajay-atul", "swapnil bandodkar", "avadhoot gupte", "bela shende", "vaishali samant"}},
+	{tag: "gujarati", terms: []string{"gujarati", "aditya gadhvi", "kirtidan gadhvi", "jigardan gadhavi", "geeta rabari", "kinjal dave", "darshan raval gujarati"}},
+	{tag: "bengali", terms: []string{"bengali", "bangla", "anupam roy", "arijit singh bengali", "shreya ghoshal bengali", "rupan islam", "fossils band", "svf music"}},
 	{tag: "south", terms: []string{"tamil", "telugu", "malayalam", "kannada", "anirudh", "yuvan", "thaman", "devi sri prasad", "ilayaraja", "sid sriram", "k.j. yesudas", "g.v. prakash", "santhosh narayanan", "kpop", "k-pop", "blackpink", "bts", "jungkook", "newjeans", "stray kids"}},
 	{tag: "bollywood", terms: []string{"bollywood", "hindi", "arijit singh", "atif aslam", "shreya ghoshal", "jubin nautiyal", "kk", "sonu nigam", "armaan malik", "vishal mishra", "sachet", "parampara", "mithoon", "pritam", "a.r. rahman", "ar rahman", "kishore kumar", "mohammed rafi", "lata mangeshkar", "asha bhosle", "shaan", "sunidhi chauhan", "kailash kher", "shankar mahadevan", "sachin-jigar", "sachin jigar", "amit trivedi", "salim sulaiman", "vishal-shekhar", "javed ali", "rekha bhardwaj", "shilpa rao", "asees kaur", "palak muchhal", "faheem abdullah", "anuv jain", "prateek kuhad", "mohit chauhan", "rahat fateh ali khan", "nusrat fateh ali khan", "udit narayan", "alka yagnik", "kumar sanu", "neha kakkar", "darshan raval", "tulsi kumar", "stebin ben", "t-series", "zee music", "tips official", "tips music", "sony music india", "saregama", "yash raj", "yrf", "kesariya", "tum hi ho", "aashiqui"}},
 	{tag: "hiphop", terms: []string{"hip hop", "hip-hop", "rap", "trap", "drill", "freestyle", "diss", "cypher", "eminem", "drake", "kendrick", "travis scott", "kanye", "2pac", "biggie", "divine", "raftaar", "krsna", "kr$na", "emiway", "mc stan", "seedhe maut", "talha anjum", "young stunners", "badshah", "yo yo honey singh", "honey singh", "king", "ikka", "hasan raheem", "hanumankind", "central cee", "metro boomin", "playboi carti", "j cole"}},
 	{tag: "edm", terms: []string{"edm", "techno", "house music", "trance", "dubstep", "electro", "synthwave", "retrowave", "alan walker", "marshmello", "martin garrix", "avicii", "david guetta", "calvin harris", "skrillex", "chainsmokers", "kygo", "dj snake"}},
 	{tag: "rock", terms: []string{"rock", "metal", "punk", "grunge", "alt rock", "guitar solo", "linkin park", "metallica", "nirvana", "green day", "ac/dc", "pink floyd", "queen", "imagine dragons"}},
-	{tag: "indie", terms: []string{"indie", "singer-songwriter", "coke studio", "when chai met toast", "local train", "the local train", "tame impala", "cigarettes after sex", "arctic monkeys", "mitraz", "oaff", "aditya rikhari", "zaeden", "ritviz", "dikshant", "bayaan", "kaavish", "laufey"}},
+	{tag: "indie", terms: []string{"indie", "singer-songwriter", "coke studio", "when chai met toast", "local train", "the local train", "tame impala", "cigarettes after sex", "arctic monkeys", "mitraz", "oaff", "aditya rikhari", "zaeden", "ritviz", "dikshant", "bayaan", "kaavish", "laufey", "maanu", "annural khalid"}},
 	{tag: "instrumental", terms: []string{"instrumental", "type beat", "bgm", "soundtrack", "piano cover", "violin cover"}},
 	{tag: "pop", terms: []string{"pop", "taylor swift", "the weeknd", "weeknd", "dua lipa", "billie eilish", "justin bieber", "ariana grande", "ed sheeran", "bruno mars", "coldplay", "shawn mendes", "lana del rey", "olivia rodrigo", "the neighbourhood", "chase atlantic", "post malone", "charlie puth", "harry styles", "sza", "sabrina carpenter", "benson boone", "stephen sanchez", "chappell roan"}},
 }
@@ -530,86 +535,121 @@ func VibeQueries(p VibeProfile) []string {
 		switch p.Mood {
 		case "romantic":
 			return []string{
-				"arijit singh atif aslam romantic song official audio",
-				"vishal mishra sachet parampara love song official video",
-				"pritam jubin nautiyal armaan malik romantic hindi song",
+				"hindi romantic song official audio",
+				"bollywood love song official video",
+				"arijit singh romantic song",
+				"atif aslam romantic song",
+				"vishal mishra love song official",
 			}
 		case "sad", "emotional":
 			return []string{
-				"arijit singh mithoon sad song official video",
-				"atif aslam kk mohit chauhan emotional hindi song",
-				"vishal mishra jubin nautiyal darshan raval sad song",
+				"hindi sad song official audio",
+				"bollywood emotional song official video",
+				"arijit singh sad song",
+				"darshan raval sad song",
+				"kk emotional hindi song",
 			}
 		case "party", "energetic":
 			return []string{
-				"badshah diljit dosanjh bollywood dance song official",
-				"pritam vishal shekhar hindi party song official video",
+				"bollywood dance song official video",
+				"hindi party song official audio",
+				"diljit dosanjh party song official",
 			}
 		case "chill", "dreamy", "soft", "peaceful":
 			return []string{
-				"anuv jain prateek kuhad hindi chill song official",
-				"pritam arijit singh soothing hindi song official audio",
+				"hindi chill song official audio",
+				"anuv jain song official audio",
+				"bollywood soothing song official",
 			}
 		default:
 			return []string{
-				"latest bollywood hit song official video t-series",
-				"arijit singh pritam hindi hit song official audio",
+				"new hindi song official video",
+				"bollywood song official audio",
+				"arijit singh official song",
 			}
 		}
 	case "punjabi":
 		switch p.Mood {
 		case "sad", "emotional", "romantic":
 			return []string{
-				"amrinder gill b praak sad romantic punjabi song official",
-				"ap dhillon prophec talwiinder punjabi romantic song",
+				"punjabi romantic song official audio",
+				"amrinder gill song official",
+				"b praak sad punjabi song",
 			}
 		case "chill", "dreamy":
 			return []string{
-				"karan aujla ap dhillon shubh punjabi song official",
-				"talwiinder diljit dosanjh arjan dhillon punjabi song",
+				"punjabi chill song official audio",
+				"ap dhillon song official",
+				"talwiinder song official audio",
 			}
 		default:
 			return []string{
-				"karan aujla diljit dosanjh shubh punjabi song official video",
-				"sidhu moose wala arjan dhillon punjabi song official audio",
+				"new punjabi song official video",
+				"karan aujla song official",
+				"diljit dosanjh song official audio",
 			}
+		}
+	case "bhojpuri":
+		return []string{
+			"new bhojpuri song official video",
+			"khesari lal song official",
+			"pawan singh song official",
+		}
+	case "marathi":
+		return []string{
+			"marathi song official audio",
+			"ajay atul marathi song official",
+		}
+	case "gujarati":
+		return []string{
+			"gujarati song official video",
+			"aditya gadhvi song official",
+		}
+	case "bengali":
+		return []string{
+			"bengali song official audio",
+			"anupam roy song official",
 		}
 	case "haryanvi":
 		return []string{
-			"masoom sharma dhanda nyoliwala haryanvi song official",
-			"latest haryanvi hit song official video",
+			"new haryanvi song official video",
+			"masoom sharma haryanvi song official",
 		}
 	case "south":
 		return []string{
-			"anirudh ravichander sid sriram song official audio",
-			"trending tamil telugu hit song official video",
+			"anirudh song official audio",
+			"new tamil song official video",
+			"sid sriram song official audio",
 		}
 	case "phonk":
 		switch p.Mood {
 		case "motivational":
-			return []string{"kordhell dvrst phonk track official", "drift phonk gym song"}
+			return []string{"drift phonk gym song", "kordhell phonk official audio"}
 		default:
-			return []string{"drift phonk kordhell interworld official", "phonk music track official audio"}
+			return []string{"drift phonk official audio", "kordhell song official"}
 		}
 	case "hiphop":
 		return []string{
-			"divine krsna seedhe maut desi hip hop official",
-			"talha anjum raftaar king rap song official audio",
+			"desi hip hop official audio",
+			"seedhe maut song official",
+			"divine rap song official",
 		}
 	case "edm":
 		return []string{
-			"alan walker martin garrix kygo song official",
-			"calvin harris avicii electronic hit song official",
+			"alan walker song official audio",
+			"martin garrix song official",
+			"calvin harris song official audio",
 		}
 	case "rock":
 		return []string{
-			"linkin park imagine dragons rock song official",
-			"queen arctic monkeys rock classic official audio",
+			"linkin park song official audio",
+			"imagine dragons song official",
 		}
 	case "indie":
 		return []string{
-			"anuv jain aditya rikhari the local train official audio",
-			"coke studio bayaan mitraz indie song official",
+			"indian indie song official audio",
+			"aditya rikhari song official",
+			"anuv jain song official",
 		}
 	case "devotional":
 		return []string{"peaceful hindi bhajan official audio", "morning devotional bhakti song official"}
@@ -618,11 +658,12 @@ func VibeQueries(p VibeProfile) []string {
 	case "instrumental":
 		return []string{"chill instrumental theme official audio", "peaceful piano ambient track"}
 	case "lofi":
-		return []string{"hindi lofi chill song", "anuv jain lofi chill version"}
+		return []string{"hindi lofi chill song", "bollywood lofi audio"}
 	case "pop":
 		return []string{
-			"the weeknd dua lipa bruno mars song official audio",
-			"ed sheeran charlie puth sabrina carpenter pop song official",
+			"the weeknd song official audio",
+			"bruno mars song official audio",
+			"dua lipa song official audio",
 		}
 	}
 
@@ -662,6 +703,10 @@ var peerArtistsByLane = map[string][]string{
 	"punjabi:romantic":    {"Amrinder Gill", "AP Dhillon", "Satinder Sartaj", "B Praak", "Diljit Dosanjh", "Jass Manak", "Harrdy Sandhu"},
 	"punjabi:sad":         {"B Praak", "Ammy Virk", "Amrinder Gill", "Sidhu Moose Wala", "Arjan Dhillon", "Jass Manak", "Babbu Maan"},
 	"punjabi:default":     {"Karan Aujla", "Diljit Dosanjh", "Shubh", "AP Dhillon", "Sidhu Moose Wala", "Arjan Dhillon", "Talwiinder", "Navaan Sandhu"},
+	"bhojpuri:default":    {"Khesari Lal Yadav", "Pawan Singh", "Neelkamal Singh", "Arvind Akela", "Ankush Raja"},
+	"marathi:default":     {"Ajay Atul", "Swapnil Bandodkar", "Avadhoot Gupte", "Bela Shende"},
+	"gujarati:default":    {"Aditya Gadhvi", "Kirtidan Gadhvi", "Jigardan Gadhavi", "Geeta Rabari"},
+	"bengali:default":     {"Anupam Roy", "Shreya Ghoshal", "Rupam Islam", "Fossils"},
 	"haryanvi:default":    {"Masoom Sharma", "Dhanda Nyoliwala", "Gulzaar Chhaniwala", "Khasa Aala Chahar", "Amit Saini Rohtakiya", "Renuka Panwar"},
 	"hiphop:default":      {"DIVINE", "KR$NA", "Seedhe Maut", "Raftaar", "Talha Anjum", "Young Stunners", "King", "Hanumankind", "Karma"},
 	"indie:default":       {"Anuv Jain", "Aditya Rikhari", "Prateek Kuhad", "Mitraz", "The Local Train", "Bayaan", "Zaeden", "Dikshant"},
@@ -710,17 +755,76 @@ func PeerArtistQueries(seed Track, p VibeProfile, avoid map[string]struct{}) []s
 	}
 
 	var queries []string
-	if len(eligible) >= 2 {
-		queries = append(queries, strings.TrimSpace(eligible[0]+" "+eligible[1]+" "+moodSuffix+" "+versionSuffix))
-	}
 	limit := len(eligible)
 	if limit > 3 {
 		limit = 3
 	}
-	for i := 0; i < limit && len(queries) < 3; i++ {
+	// Use one focused artist per query so search returns official single tracks instead of mashups/jukeboxes.
+	for i := 0; i < limit; i++ {
 		queries = append(queries, strings.TrimSpace(eligible[i]+" "+moodSuffix+" song "+versionSuffix))
 	}
 	return queries
+}
+
+// FavoriteArtistQueries builds personalized discovery searches from artists the chat
+// deliberately played before. This works locally with no AI credentials and skips
+// artists still in the recent-artist cooldown.
+func FavoriteArtistQueries(p VibeProfile, hints *AutoplayHints, avoid map[string]struct{}) []string {
+	if hints == nil || len(hints.FavArtists) == 0 {
+		return nil
+	}
+	type favorite struct {
+		name  string
+		plays int
+	}
+	var favorites []favorite
+	for name, plays := range hints.FavArtists {
+		name = strings.TrimSpace(name)
+		if len(name) < 3 || plays < 2 {
+			continue
+		}
+		if _, blocked := avoid[name]; blocked {
+			continue
+		}
+		favorites = append(favorites, favorite{name, plays})
+	}
+	sort.Slice(favorites, func(i, j int) bool {
+		if favorites[i].plays == favorites[j].plays {
+			return favorites[i].name < favorites[j].name
+		}
+		return favorites[i].plays > favorites[j].plays
+	})
+	if len(favorites) == 0 {
+		return nil
+	}
+
+	suffix := strings.TrimSpace(moodSearchWords(p.Mood) + " " + p.Genre + " " + favoriteVersionWords(p.Version) + " official song audio")
+	queries := make([]string, 0, 2)
+	first := favorites[0].name
+	if len(favorites) > 1 {
+		queries = append(queries, strings.TrimSpace(first+" "+favorites[1].name+" "+suffix))
+	}
+	queries = append(queries, strings.TrimSpace(first+" "+suffix))
+	return queries
+}
+
+func favoriteVersionWords(version string) string {
+	switch version {
+	case "slowed_reverb":
+		return "slowed reverb"
+	case "slowed":
+		return "slowed"
+	case "spedup":
+		return "sped up"
+	case "lofi":
+		return "lofi"
+	case "remix":
+		return "remix"
+	case "acoustic":
+		return "acoustic"
+	default:
+		return ""
+	}
 }
 
 var trustedLabelMarkers = []string{

@@ -190,6 +190,25 @@ func (s *Store) UpsertUser(ctx context.Context, userID int64, username, firstNam
 	return err
 }
 
+// GetUser looks up a stored Telegram user by numeric userID. Returns (nil, nil) if not found.
+func (s *Store) GetUser(ctx context.Context, userID int64) (*User, error) {
+	if s == nil || s.users == nil || userID <= 0 {
+		return nil, nil
+	}
+	opCtx, cancel := withOpTimeout(ctx)
+	defer cancel()
+
+	var u User
+	err := s.users.FindOne(opCtx, bson.D{{Key: "user_id", Value: userID}}).Decode(&u)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &u, nil
+}
+
 // GetOrCreateChat fetches persistent settings for a chat, creating defaults if needed.
 func (s *Store) GetOrCreateChat(ctx context.Context, chatID int64, title string, defaultAutoplay bool) (*ChatSettings, error) {
 	opCtx, cancel := withOpTimeout(ctx)

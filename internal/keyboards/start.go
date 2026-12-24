@@ -51,9 +51,13 @@ func buildStartRichHTML(cfg *config.Config, userID int64, userFirstName, imgTag 
 	botName := cfg.BotName()
 	brand := startBrandLabel(botName)
 
+	boltIcon := IconHTML(cfg, "bolt")
+	headphoneIcon := IconHTML(cfg, "headphones")
+	brandIcon := IconHTML(cfg, "brand")
+
 	var card strings.Builder
 	fmt.Fprintf(&card, "<p><code>%s  •  MUSIC</code></p>\n", EscapeHTML(brand))
-	card.WriteString("<p>⚡ <code>A NEW SOUND EXPERIENCE</code></p>\n")
+	fmt.Fprintf(&card, "<p>%s <code>A NEW SOUND EXPERIENCE</code></p>\n", boltIcon)
 	card.WriteString("<p><code>BORN TO PLAY MUSIC</code></p>\n")
 
 	sign := ""
@@ -65,15 +69,17 @@ func buildStartRichHTML(cfg *config.Config, userID int64, userFirstName, imgTag 
 		"%s"+
 			"<h2>Welcome To <a href=\"%s\">%s</a>!!</h2>\n"+
 			"<blockquote>\n%s</blockquote>\n"+
-			"<aside>❝ 🎧 ʜᴇʏ, %s ❞</aside>\n"+
-			"<blockquote><p>Enjoy Premium and unlimited Listening experience with %s Bot ✦</p>\n%s</blockquote>\n"+
+			"<aside>❝ %s ʜᴇʏ, %s ❞</aside>\n"+
+			"<blockquote><p>Enjoy Premium and unlimited Listening experience with %s Bot %s</p>\n%s</blockquote>\n"+
 			"%s",
 		imgTag,
 		EscapeHTML(cfg.AddGroupURL()),
 		EscapeHTML(botName),
 		card.String(),
+		headphoneIcon,
 		mention,
 		EscapeHTML(botName),
+		brandIcon,
 		sign,
 		richButtons,
 	)
@@ -88,11 +94,13 @@ func StartCaption(cfg *config.Config, userID int64, userFirstName string) string
 
 	return fmt.Sprintf(
 		"<b>Welcome To %s!!</b>\n\n"+
-			"❝ 🎧 ʜᴇʏ, %s ❞\n\n"+
-			"Enjoy Premium and unlimited Listening experience with %s Bot ✦",
+			"❝ %s ʜᴇʏ, %s ❞\n\n"+
+			"Enjoy Premium and unlimited Listening experience with %s Bot %s",
 		EscapeHTML(cfg.BotName()),
+		IconHTML(cfg, "headphones"),
 		mention,
 		EscapeHTML(cfg.BotName()),
+		IconHTML(cfg, "brand"),
 	)
 }
 
@@ -114,15 +122,18 @@ func StartGuestCaption(cfg *config.Config, userID int64, userFirstName string) s
 	return fmt.Sprintf(
 		"<b>Welcome To <a href=\"%s\">%s</a>!!</b>\n\n"+
 			"<blockquote><code>%s  •  MUSIC</code>\n"+
-			"⚡ <code>A NEW SOUND EXPERIENCE</code>\n"+
+			"%s <code>A NEW SOUND EXPERIENCE</code>\n"+
 			"<code>BORN TO PLAY MUSIC</code></blockquote>\n\n"+
-			"❝ 🎧 ʜᴇʏ, %s ❞\n\n"+
-			"<blockquote>Enjoy Premium and unlimited Listening experience with %s Bot ✦%s</blockquote>",
+			"❝ %s ʜᴇʏ, %s ❞\n\n"+
+			"<blockquote>Enjoy Premium and unlimited Listening experience with %s Bot %s%s</blockquote>",
 		EscapeHTML(cfg.AddGroupURL()),
 		EscapeHTML(botName),
 		EscapeHTML(brand),
+		IconHTML(cfg, "bolt"),
+		IconHTML(cfg, "headphones"),
 		mention,
 		EscapeHTML(botName),
+		IconHTML(cfg, "brand"),
 		sign,
 	)
 }
@@ -139,7 +150,7 @@ func GuestStartMarkup(cfg *config.Config) gotgbot.InlineKeyboardMarkup {
 			copy(newRow, row)
 			for j, btn := range newRow {
 				if btn.CallbackData == "help:page:1" {
-					newRow[j] = URLButton(btn.Text, cfg.HelpDeepLinkURL(), btn.Style)
+					newRow[j] = URLButtonWithIcon(cfg, "btn_help", btn.Text, cfg.HelpDeepLinkURL(), btn.Style)
 				}
 			}
 			rows[i] = newRow
@@ -193,33 +204,33 @@ func StartGuestRichVariants(cfg *config.Config, userID int64, userFirstName stri
 
 // StartMarkup builds the Welcome button grid (Bot API 10.3 colored inline buttons):
 //
-//	[ Add Me in your Group ]   primary (blue), full width
-//	[ Updates ] [ Support ]    danger (red)
-//	[ Developer ] [ Source Code ] danger/primary; Source Code shows the owner contact prompt
-//	[ Help & Commands      ]   default (no style), full width
+//	[ Add Me in your Group ]      danger (red), full width
+//	[ Updates ] [ Support ]       success (green)
+//	[ Developer ] [ Source Code ] success (green)
+//	[ Help & Commands      ]      default (dark), full width
 func StartMarkup(cfg *config.Config) gotgbot.InlineKeyboardMarkup {
 	return StartMarkupForChat(cfg, true, 0)
 }
 
 // StartMarkupForChat builds the Welcome button grid for private chats and groups.
-func StartMarkupForChat(cfg *config.Config, isPrivate bool, chatID int64) gotgbot.InlineKeyboardMarkup {
+func StartMarkupForChat(cfg *config.Config, _ bool, _ int64) gotgbot.InlineKeyboardMarkup {
 	devRow := []gotgbot.InlineKeyboardButton{
-		DevButton(cfg, StyleDanger, false),
+		DevButton(cfg, StyleSuccess, false),
 	}
-	// Source Code replaces the old Website button and opens the owner contact prompt.
-	devRow = append(devRow, CallbackButton("Source Code", "source:contact", StyleDanger))
+	// Source Code opens the owner contact prompt.
+	devRow = append(devRow, CallbackButtonWithIcon(cfg, "btn_source", "Source Code", "source:contact", StyleSuccess))
 
 	rows := [][]gotgbot.InlineKeyboardButton{
 		{
-			URLButton("Add Me in your Group", cfg.AddGroupURL(), StylePrimary),
+			URLButtonWithIcon(cfg, "btn_add_group", "Add Me in your Group", cfg.AddGroupURL(), StyleDanger),
 		},
 		{
-			URLButton("Updates", cfg.UpdatesURL, StyleDanger),
-			URLButton("Support", cfg.SupportURL, StyleDanger),
+			URLButtonWithIcon(cfg, "btn_updates", "Updates", cfg.UpdatesURL, StyleSuccess),
+			URLButtonWithIcon(cfg, "btn_support", "Support", cfg.SupportURL, StyleSuccess),
 		},
 		devRow,
 		{
-			CallbackButton("Help & Commands", "help:page:1", ""),
+			CallbackButtonWithIcon(cfg, "btn_help", "Help & Commands", "help:page:1", ""),
 		},
 	}
 
@@ -230,14 +241,24 @@ func StartMarkupForChat(cfg *config.Config, isPrivate bool, chatID int64) gotgbo
 
 // StartFollowupRichMessage returns the PM instruction prompt as a plain Rich Message paragraph without blockquote.
 func StartFollowupRichMessage() gotgbot.InputRichMessage {
+	return StartFollowupRichMessageFor(nil)
+}
+
+// StartFollowupRichMessageFor returns the PM instruction prompt using cfg's icon/emoji settings.
+func StartFollowupRichMessageFor(cfg *config.Config) gotgbot.InputRichMessage {
 	return gotgbot.InputRichMessage{
-		Html: "<p>✦ <i>Send the Song name directly in this chat, I'll download it for you, or use /play {song name}</i></p>",
+		Html: fmt.Sprintf("<p>%s <i>Send the Song name directly in this chat, I'll download it for you, or use /play {song name}</i></p>", IconHTML(cfg, "brand")),
 	}
 }
 
 // StartFollowupPrompt returns the PM instruction prompt string.
 func StartFollowupPrompt() string {
-	return "✦ <i>Send the Song name directly in this chat, I'll download it for you, or use /play {song name}</i>"
+	return StartFollowupPromptFor(nil)
+}
+
+// StartFollowupPromptFor returns the PM instruction prompt string using cfg's icon/emoji settings.
+func StartFollowupPromptFor(cfg *config.Config) string {
+	return fmt.Sprintf("%s <i>Send the Song name directly in this chat, I'll download it for you, or use /play {song name}</i>", IconHTML(cfg, "brand"))
 }
 
 // OwnerHandle extracts the Telegram @username (without "@") from OWNER_URL, or "" if it is not a t.me link.

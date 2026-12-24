@@ -102,20 +102,7 @@ func PlayerVideoFileID(fileID string, isAnimation bool) string {
 }
 
 func playerVideoByFileID(fileID string) (gotgbot.InputRichMessageMedia, bool) {
-	fileID = strings.TrimSpace(fileID)
-	if fileID == "" {
-		return gotgbot.InputRichMessageMedia{}, false
-	}
-	if strings.HasPrefix(fileID, playerAnimPrefix) {
-		return gotgbot.InputRichMessageMedia{
-			Id:    "pvideo",
-			Media: gotgbot.InputMediaAnimation{Media: gotgbot.InputFileByID(strings.TrimPrefix(fileID, playerAnimPrefix))},
-		}, true
-	}
-	return gotgbot.InputRichMessageMedia{
-		Id:    "pvideo",
-		Media: gotgbot.InputMediaVideo{Media: gotgbot.InputFileByID(fileID)},
-	}, true
+	return OpenRichVideoByFileID("pvideo", fileID)
 }
 
 var (
@@ -186,41 +173,48 @@ func openPlayerVideo(ref string) (gotgbot.InputRichMessageMedia, func(), bool) {
 	}, func() { _ = f.Close() }, true
 }
 
-func buildNowPlayingHTML(cfg *config.Config, st PlayerPanelState, imgTag string) string {
-	title := "Unknown Track"
+func formatTrackMeta(tr *music.Track, maxRunes int) (titleHTML, rawTitle, dur string) {
+	rawTitle = "Unknown Track"
 	trackURL := ""
-	dur := "0:00"
-	if st.Track != nil {
-		title = truncateRunes(st.Track.Title, 180)
-		trackURL = st.Track.URL
-		if st.Track.DurationText != "" {
-			dur = st.Track.DurationText
-		} else if st.Track.DurationSec > 0 {
-			dur = music.FormatDuration(st.Track.DurationSec)
+	dur = "0:00"
+	if tr != nil {
+		if t := strings.TrimSpace(tr.Title); t != "" {
+			rawTitle = truncateRunes(t, maxRunes)
+		}
+		trackURL = tr.URL
+		if tr.DurationText != "" {
+			dur = tr.DurationText
+		} else if tr.DurationSec > 0 {
+			dur = music.FormatDuration(tr.DurationSec)
 		}
 	}
-
-	titleHTML := fmt.Sprintf("<b>%s</b>", EscapeHTML(title))
+	titleHTML = fmt.Sprintf("<b>%s</b>", EscapeHTML(rawTitle))
 	if trackURL != "" {
-		titleHTML = fmt.Sprintf(`<a href="%s">%s</a>`, EscapeHTML(trackURL), EscapeHTML(title))
+		titleHTML = fmt.Sprintf(`<a href="%s">%s</a>`, EscapeHTML(trackURL), EscapeHTML(rawTitle))
 	}
+	return titleHTML, rawTitle, dur
+}
+
+func buildNowPlayingHTML(cfg *config.Config, st PlayerPanelState, imgTag string) string {
+	titleHTML, _, dur := formatTrackMeta(st.Track, 180)
 
 	reqMention := MentionHTML(st.RequesterID, st.Requester)
+	brandIcon := IconHTML(cfg, "brand")
 	statusBadge := ""
 	if st.Paused {
-		statusBadge = " ⏸"
+		statusBadge = " " + IconHTML(cfg, "pause")
 	}
 	loopInfo := ""
 	if st.LoopMode != "" && st.LoopMode != database.LoopOff {
-		loopInfo = fmt.Sprintf("<br/>🔁 <u>ʟᴏᴏᴘ</u>: %s", SmallCaps(string(st.LoopMode)))
+		loopInfo = fmt.Sprintf("<br/>%s <u>ʟᴏᴏᴘ</u>: %s", IconHTML(cfg, "loop"), SmallCaps(string(st.LoopMode)))
 	}
 	speedInfo := ""
 	if st.Speed > 0 && st.Speed != 1.0 {
-		speedInfo = fmt.Sprintf(" · ⚡ %.2fx", st.Speed)
+		speedInfo = fmt.Sprintf(" · %s %.2fx", IconHTML(cfg, "bolt"), st.Speed)
 	}
 	queueInfo := ""
 	if st.QueueLen > 0 {
-		queueInfo = fmt.Sprintf("<br/>🎶 <u>ǫᴜᴇᴜᴇ</u>: %d", st.QueueLen)
+		queueInfo = fmt.Sprintf("<br/>%s <u>ǫᴜᴇᴜᴇ</u>: %d", IconHTML(cfg, "notes"), st.QueueLen)
 	}
 
 	richButtons := RichButtonsFromMarkup(NowPlayingMarkup(cfg, st), "")
@@ -229,14 +223,16 @@ func buildNowPlayingHTML(cfg *config.Config, st PlayerPanelState, imgTag string)
 			"<blockquote>\n"+
 			"<p>%s%s</p>\n"+
 			"</blockquote>\n"+
-			"<aside>✦ <u>ᴅᴜʀᴀᴛɪᴏɴ</u>: %s ᴍɪɴ%s<br/>"+
-			"✦ <u>ʀᴇǫᴜᴇsᴛᴇᴅ</u>: <i>%s</i>%s%s</aside>\n"+
+			"<aside>%s <u>ᴅᴜʀᴀᴛɪᴏɴ</u>: %s ᴍɪɴ%s<br/>"+
+			"%s <u>ʀᴇǫᴜᴇsᴛᴇᴅ</u>: <i>%s</i>%s%s</aside>\n"+
 			"%s",
 		imgTag,
 		titleHTML,
 		statusBadge,
+		brandIcon,
 		EscapeHTML(dur),
-		EscapeHTML(speedInfo),
+		speedInfo,
+		brandIcon,
 		reqMention,
 		loopInfo,
 		queueInfo,
@@ -246,45 +242,39 @@ func buildNowPlayingHTML(cfg *config.Config, st PlayerPanelState, imgTag string)
 
 // NowPlayingCaption formats legacy fallback HTML caption matching Screenshot 5.
 func NowPlayingCaption(cfg *config.Config, st PlayerPanelState) string {
-	title := "Unknown Track"
-	dur := "0:00"
-	if st.Track != nil {
-		title = truncateRunes(st.Track.Title, 180)
-		if st.Track.DurationText != "" {
-			dur = st.Track.DurationText
-		} else if st.Track.DurationSec > 0 {
-			dur = music.FormatDuration(st.Track.DurationSec)
-		}
-	}
+	_, title, dur := formatTrackMeta(st.Track, 180)
 
 	reqMention := MentionHTML(st.RequesterID, st.Requester)
+	brandIcon := IconHTML(cfg, "brand")
 	statusBadge := ""
 	if st.Paused {
-		statusBadge = " ⏸"
+		statusBadge = " " + IconHTML(cfg, "pause")
 	}
 	loopInfo := ""
 	if st.LoopMode != "" && st.LoopMode != database.LoopOff {
-		loopInfo = fmt.Sprintf("\n🔁 <u>ʟᴏᴏᴘ</u>: %s", SmallCaps(string(st.LoopMode)))
+		loopInfo = fmt.Sprintf("\n%s <u>ʟᴏᴏᴘ</u>: %s", IconHTML(cfg, "loop"), SmallCaps(string(st.LoopMode)))
 	}
 	speedInfo := ""
 	if st.Speed > 0 && st.Speed != 1.0 {
-		speedInfo = fmt.Sprintf(" · ⚡ %.2fx", st.Speed)
+		speedInfo = fmt.Sprintf(" · %s %.2fx", IconHTML(cfg, "bolt"), st.Speed)
 	}
 
 	return fmt.Sprintf(
 		"<b>%s</b>%s\n\n"+
-			"<blockquote>✦ <u>ᴅᴜʀᴀᴛɪᴏɴ</u>: %s ᴍɪɴ%s\n"+
-			"✦ <u>ʀᴇǫᴜᴇsᴛᴇᴅ</u>: %s%s</blockquote>",
+			"<blockquote>%s <u>ᴅᴜʀᴀᴛɪᴏɴ</u>: %s ᴍɪɴ%s\n"+
+			"%s <u>ʀᴇǫᴜᴇsᴛᴇᴅ</u>: %s%s</blockquote>",
 		EscapeHTML(title),
 		statusBadge,
+		brandIcon,
 		EscapeHTML(dur),
-		EscapeHTML(speedInfo),
+		speedInfo,
+		brandIcon,
 		reqMention,
 		loopInfo,
 	)
 }
 
-// NowPlayingMarkup builds bold, live-color-cycling control buttons inside the player bubble:
+// NowPlayingMarkup builds static colored control buttons inside the player bubble:
 // Waveform Progress + RESUME, PAUSE, SKIP, STOP, AUTOPLAY, and CLOSE.
 func NowPlayingMarkup(cfg *config.Config, st PlayerPanelState) gotgbot.InlineKeyboardMarkup {
 	totalSec := 0
@@ -312,29 +302,83 @@ func NowPlayingMarkup(cfg *config.Config, st PlayerPanelState) gotgbot.InlineKey
 
 	// Layout (Bot API 10.3 colored inline buttons):
 	//   [ waveform progress ]
-	//   [ ▷ ] [ ɪɪ ] [ ‣‣ɪ ] [ ▢ ] icon-only controls (primary)
-	//   [ Autoplay: On/Off ]       success, full width
-	//   [ Close ]                  danger, full width
+	//   [ ▷ ] [ ɪɪ ] [ ‣‣ɪ ] [ ▢ ] icon-only controls (success / green)
+	//   [ Autoplay: On/Off ]       danger (red), full width
+	//   [ Close ]                  primary (blue), full width
 	mk := gotgbot.InlineKeyboardMarkup{
 		InlineKeyboard: [][]gotgbot.InlineKeyboardButton{
 			{
 				progressBtn,
 			},
 			{
-				CallbackButton("▷", "player:resume", StylePrimary),
-				CallbackButton("ɪɪ", "player:pause", StylePrimary),
-				CallbackButton("‣‣ɪ", "player:skip", StylePrimary),
-				CallbackButton("▢", "player:stop", StylePrimary),
+				CallbackButtonWithIcon(cfg, "btn_play", "▷", "player:resume", StyleSuccess),
+				CallbackButtonWithIcon(cfg, "btn_pause", "ɪɪ", "player:pause", StyleSuccess),
+				CallbackButtonWithIcon(cfg, "btn_skip", "‣‣ɪ", "player:skip", StyleSuccess),
+				CallbackButtonWithIcon(cfg, "btn_stop", "▢", "player:stop", StyleSuccess),
 			},
 			{
-				CallbackButton(autoplayLabel, "player:autoplay", StyleSuccess),
+				CallbackButtonWithIcon(cfg, "btn_autoplay", autoplayLabel, "player:autoplay", StyleDanger),
+			},
+			{
+				CallbackButtonWithIcon(cfg, "btn_close", "Close", "player:close", StylePrimary),
+			},
+		},
+	}
+	return ApplyColorPhase(mk, st.ColorPhase)
+}
+
+// QueueAddedRichMessage builds the "Added To Queue At #N" Rich Message card matching
+// the Now Playing blockquote + <aside> + inside-bubble capsule layout.
+func QueueAddedRichMessage(
+	cfg *config.Config,
+	tr *music.Track,
+	queuePos int,
+	extraQueued int,
+	requesterID int64,
+	requesterName string,
+) (gotgbot.InputRichMessage, gotgbot.InlineKeyboardMarkup) {
+	titleHTML, _, dur := formatTrackMeta(tr, 180)
+	reqMention := MentionHTML(requesterID, requesterName)
+
+	extraLine := ""
+	if extraQueued > 0 {
+		extraLine = fmt.Sprintf("<br/>%s <u>ᴘʟᴀʏʟɪsᴛ</u>: +%d ᴍᴏʀᴇ", IconHTML(cfg, "playlist"), extraQueued)
+	}
+
+	mk := gotgbot.InlineKeyboardMarkup{
+		InlineKeyboard: [][]gotgbot.InlineKeyboardButton{
+			{
+				CallbackButton("Resume", "player:resume", StylePrimary),
+				CallbackButton("Pause", "player:pause", StylePrimary),
+				CallbackButton("Stop", "player:stop", StylePrimary),
 			},
 			{
 				CallbackButton("Close", "player:close", StyleDanger),
 			},
 		},
 	}
-	return ApplyColorPhase(mk, st.ColorPhase)
+
+	buttonsHTML := "\n" + RichButtonsFromMarkup(mk, "")
+
+	htmlBody := fmt.Sprintf(
+		"<blockquote>\n"+
+			"<p>%s <b>Aᴅᴅᴇᴅ Tᴏ Qᴜᴇᴜᴇ Aᴛ #%d</b><br/>"+
+			"%s %s</p>\n"+
+			"</blockquote>\n"+
+			"<aside>%s <u>ᴅᴜʀᴀᴛɪᴏɴ</u>: %s ᴍɪɴᴜᴛᴇs<br/>"+
+			"%s <u>ʀᴇǫᴜᴇsᴛᴇᴅ</u>: <i>%s</i>%s</aside>%s",
+		IconHTML(cfg, "bolt"),
+		queuePos,
+		IconHTML(cfg, "music"),
+		titleHTML,
+		IconHTML(cfg, "brand"),
+		EscapeHTML(dur),
+		IconHTML(cfg, "users"),
+		reqMention,
+		extraLine,
+		buttonsHTML,
+	)
+	return gotgbot.InputRichMessage{Html: htmlBody}, mk
 }
 
 // SearchRichMessage builds a Rich Search card with proportional track picker buttons inside the bubble.
@@ -348,8 +392,8 @@ func SearchRichMessage(cfg *config.Config, query string, tracks []music.Track) (
 		})
 	}
 	table := RichCompactTableHTML([]string{"#", "Track", "Duration"}, rows, "Tap any track below to play or download")
-	mk := SearchPickerMarkup(tracks)
-	return RichCardWithButtons("🔍 Search Results: "+query, table, cfg.BotName(), mk), mk
+	mk := SearchPickerMarkupFor(cfg, tracks)
+	return RichCardWithHTMLHeading(FormatIconHeading(cfg, "search", "Search Results: "+query), table, cfg.BotName(), mk), mk
 }
 
 // QueueItemView holds lightweight track summary data for QueueRichMessage without importing player.
@@ -373,17 +417,17 @@ func QueueRichMessage(
 		mk := gotgbot.InlineKeyboardMarkup{
 			InlineKeyboard: [][]gotgbot.InlineKeyboardButton{
 				{
-					CallbackButton("Play Help", "help:cat:play:2", StylePrimary),
-					CallbackButton("Commands", "help:page:2", StyleSuccess),
+					CallbackButtonWithIcon(cfg, "btn_play", "Play Help", "help:cat:play:2", StylePrimary),
+					CallbackButtonWithIcon(cfg, "btn_help", "Commands", "help:page:2", StyleSuccess),
 				},
 				{
-					CallbackButton("Close", "player:close", StyleDanger),
+					CallbackButtonWithIcon(cfg, "btn_close", "Close", "player:close", StyleDanger),
 				},
 			},
 		}
-		return RichCardWithButtons(
-			"🎶 Playback Queue",
-			"<blockquote><p>📭 <b>Queue is empty.</b> Use <code>/play &lt;song&gt;</code>!</p></blockquote>",
+		return RichCardWithHTMLHeading(
+			FormatIconHeading(cfg, "notes", "Playback Queue"),
+			fmt.Sprintf("<blockquote><p>%s <b>Queue is empty.</b> Use <code>/play &lt;song&gt;</code>!</p></blockquote>", IconHTML(cfg, "empty")),
 			cfg.BotName(),
 			mk,
 		), mk
@@ -396,11 +440,14 @@ func QueueRichMessage(
 			state = "Paused"
 		}
 		body += fmt.Sprintf(
-			"<blockquote><p>▶ <b>Now (%s):</b> %s<br/>⏱ %s / %s · 🔁 Loop: <code>%s</code> · Autoplay: <code>%v</code> · Speed: <code>%.2fx</code></p></blockquote>\n",
+			"<blockquote><p>%s <b>Now (%s):</b> %s<br/>%s %s / %s · %s Loop: <code>%s</code> · Autoplay: <code>%v</code> · Speed: <code>%.2fx</code></p></blockquote>\n",
+			IconHTML(cfg, "play"),
 			state,
 			EscapeHTML(cur.Title),
+			IconHTML(cfg, "time"),
 			music.FormatDuration(elapsedSec),
 			EscapeHTML(cur.DurationText),
+			IconHTML(cfg, "loop"),
 			loop,
 			autoplay,
 			speed,
@@ -428,29 +475,34 @@ func QueueRichMessage(
 	mk := gotgbot.InlineKeyboardMarkup{
 		InlineKeyboard: [][]gotgbot.InlineKeyboardButton{
 			{
-				CallbackButton("▶", "player:resume", StylePrimary),
-				CallbackButton("⏸", "player:pause", StylePrimary),
-				CallbackButton("⏭", "player:skip", StylePrimary),
-				CallbackButton("⏹", "player:stop", StylePrimary),
+				CallbackButtonWithIcon(cfg, "btn_play", "▷", "player:resume", StylePrimary),
+				CallbackButtonWithIcon(cfg, "btn_pause", "ɪɪ", "player:pause", StylePrimary),
+				CallbackButtonWithIcon(cfg, "btn_skip", "‣‣ɪ", "player:skip", StylePrimary),
+				CallbackButtonWithIcon(cfg, "btn_stop", "▢", "player:stop", StylePrimary),
 			},
 			{
-				CallbackButton("Autoplay", "player:autoplay", StyleSuccess),
-				CallbackButton("Shuffle", "cmd:queue:shuffle", StyleSuccess),
+				CallbackButtonWithIcon(cfg, "btn_autoplay", "Autoplay", "player:autoplay", StyleSuccess),
+				CallbackButtonWithIcon(cfg, "btn_shuffle", "Shuffle", "cmd:queue:shuffle", StyleSuccess),
 			},
 			{
-				CallbackButton("Lyrics", "cmd:lyrics:now", StylePrimary),
-				CallbackButton("Clear Queue", "cmd:queue:clear", StyleDanger),
+				CallbackButtonWithIcon(cfg, "btn_lyrics", "Lyrics", "cmd:lyrics:now", StylePrimary),
+				CallbackButtonWithIcon(cfg, "btn_clear", "Clear Queue", "cmd:queue:clear", StyleDanger),
 			},
 			{
-				CallbackButton("Close", "player:close", StyleDanger),
+				CallbackButtonWithIcon(cfg, "btn_close", "Close", "player:close", StyleDanger),
 			},
 		},
 	}
-	return RichCardWithButtons("🎶 Playback Queue", body, cfg.BotName(), mk), mk
+	return RichCardWithHTMLHeading(FormatIconHeading(cfg, "notes", "Playback Queue"), body, cfg.BotName(), mk), mk
 }
 
 // SearchPickerMarkup renders clickable search result buttons for /search inside the bubble.
 func SearchPickerMarkup(tracks []music.Track) gotgbot.InlineKeyboardMarkup {
+	return SearchPickerMarkupFor(nil, tracks)
+}
+
+// SearchPickerMarkupFor renders SearchPickerMarkup using cfg's icon/emoji settings.
+func SearchPickerMarkupFor(cfg *config.Config, tracks []music.Track) gotgbot.InlineKeyboardMarkup {
 	rows := make([][]gotgbot.InlineKeyboardButton, 0, len(tracks)+1)
 	styles := []string{StylePrimary, StyleSuccess, StyleDanger}
 	for i, tr := range tracks {
@@ -460,13 +512,13 @@ func SearchPickerMarkup(tracks []music.Track) gotgbot.InlineKeyboardMarkup {
 		}
 		label := fmt.Sprintf("%d. %s [%s]", i+1, truncateRunes(tr.Title, 32), dur)
 		rows = append(rows, []gotgbot.InlineKeyboardButton{
-			CallbackButton(label, "song:pick:"+tr.ID, styles[i%len(styles)]),
+			CallbackButtonWithIcon(cfg, "btn_play", label, "song:pick:"+tr.ID, styles[i%len(styles)]),
 		})
 	}
 	rows = append(rows, []gotgbot.InlineKeyboardButton{
-		CallbackButton("Queue", "cmd:queue:view", StylePrimary),
-		CallbackButton("Commands", "help:page:2", StyleSuccess),
-		CallbackButton("Close", "player:close", StyleDanger),
+		CallbackButtonWithIcon(cfg, "btn_queue", "Queue", "cmd:queue:view", StylePrimary),
+		CallbackButtonWithIcon(cfg, "btn_help", "Commands", "help:page:2", StyleSuccess),
+		CallbackButtonWithIcon(cfg, "btn_close", "Close", "player:close", StyleDanger),
 	})
 	return gotgbot.InlineKeyboardMarkup{InlineKeyboard: rows}
 }

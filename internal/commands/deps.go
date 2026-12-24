@@ -64,7 +64,7 @@ func NewDeps(
 func (d *Deps) enforce(ctx context.Context, b *gotgbot.Bot, extCtx *ext.Context) bool {
 	ok, reason := d.Guard.CheckAndTrack(ctx, extCtx)
 	if !ok && extCtx.EffectiveMessage != nil {
-		_, _ = d.replyRichCard(b, extCtx.EffectiveMessage, "⛔ Access Restricted", "<blockquote><p>"+keyboards.EscapeHTML(reason)+"</p></blockquote>", d.Cfg.BotName())
+		_, _ = d.replyRichCardIcon(b, extCtx.EffectiveMessage, "ban", "Access Restricted", "<blockquote><p>"+keyboards.EscapeHTML(reason)+"</p></blockquote>", d.Cfg.BotName())
 	}
 	return ok
 }
@@ -77,8 +77,13 @@ func (d *Deps) replyRich(b *gotgbot.Bot, msg *gotgbot.Message, rm gotgbot.InputR
 }
 
 func (d *Deps) replyRichCard(b *gotgbot.Bot, msg *gotgbot.Message, heading, bodyHTML, footer string) (*gotgbot.Message, error) {
-	mk := keyboards.DefaultActionMarkup()
+	mk := keyboards.DefaultActionMarkupFor(d.Cfg)
 	return d.replyRichStatic(b, msg, keyboards.RichCardWithButtons(heading, bodyHTML, footer, mk), nil, &mk)
+}
+
+func (d *Deps) replyRichCardIcon(b *gotgbot.Bot, msg *gotgbot.Message, iconSlot, title, bodyHTML, footer string) (*gotgbot.Message, error) {
+	mk := keyboards.DefaultActionMarkupFor(d.Cfg)
+	return d.replyRichStatic(b, msg, keyboards.RichCardWithHTMLHeading(keyboards.FormatIconHeading(d.Cfg, iconSlot, title), bodyHTML, footer, mk), nil, &mk)
 }
 
 func (d *Deps) replyRichStatic(b *gotgbot.Bot, msg *gotgbot.Message, rm gotgbot.InputRichMessage, refs []string, markup *gotgbot.InlineKeyboardMarkup) (*gotgbot.Message, error) {
@@ -92,17 +97,21 @@ func (d *Deps) replyRichCardMarkup(b *gotgbot.Bot, msg *gotgbot.Message, heading
 	return d.replyRich(b, msg, keyboards.RichCardWithButtons(heading, bodyHTML, footer, mk), nil, &mk)
 }
 
+func (d *Deps) replyRichCardIconMarkup(b *gotgbot.Bot, msg *gotgbot.Message, iconSlot, title, bodyHTML, footer string, mk gotgbot.InlineKeyboardMarkup) (*gotgbot.Message, error) {
+	return d.replyRich(b, msg, keyboards.RichCardWithHTMLHeading(keyboards.FormatIconHeading(d.Cfg, iconSlot, title), bodyHTML, footer, mk), nil, &mk)
+}
+
 func (d *Deps) replyRichQuote(b *gotgbot.Bot, msg *gotgbot.Message, htmlParagraph string) (*gotgbot.Message, error) {
 	return d.replyRichStatic(b, msg, gotgbot.InputRichMessage{Html: "<blockquote><p>" + htmlParagraph + "</p></blockquote>"}, nil, nil)
 }
 
 func (d *Deps) replyActionQuote(b *gotgbot.Bot, msg *gotgbot.Message, htmlParagraph string) (*gotgbot.Message, error) {
-	mk := keyboards.DefaultActionMarkup()
+	mk := keyboards.DefaultActionMarkupFor(d.Cfg)
 	return d.replyRichStatic(b, msg, keyboards.RichQuoteWithButtons(htmlParagraph, mk), nil, &mk)
 }
 
 func (d *Deps) replyPlaybackQuote(b *gotgbot.Bot, msg *gotgbot.Message, htmlParagraph string) (*gotgbot.Message, error) {
-	mk := keyboards.PlaybackActionMarkup()
+	mk := keyboards.PlaybackActionMarkupFor(d.Cfg)
 	return d.replyRichStatic(b, msg, keyboards.RichQuoteWithButtons(htmlParagraph, mk), nil, &mk)
 }
 
@@ -110,23 +119,34 @@ func (d *Deps) editRichCard(b *gotgbot.Bot, msg *gotgbot.Message, heading, bodyH
 	if msg == nil {
 		return nil
 	}
-	mk := keyboards.DefaultActionMarkup()
+	mk := keyboards.DefaultActionMarkupFor(d.Cfg)
 	if len(markup) > 0 && len(markup[0].InlineKeyboard) > 0 {
 		mk = markup[0]
 	}
 	return keyboards.EditRich(b, msg, keyboards.RichCardWithButtons(heading, bodyHTML, footer, mk), mk)
 }
 
+func (d *Deps) editRichCardIcon(b *gotgbot.Bot, msg *gotgbot.Message, iconSlot, title, bodyHTML, footer string, markup ...gotgbot.InlineKeyboardMarkup) error {
+	if msg == nil {
+		return nil
+	}
+	mk := keyboards.DefaultActionMarkupFor(d.Cfg)
+	if len(markup) > 0 && len(markup[0].InlineKeyboard) > 0 {
+		mk = markup[0]
+	}
+	return keyboards.EditRich(b, msg, keyboards.RichCardWithHTMLHeading(keyboards.FormatIconHeading(d.Cfg, iconSlot, title), bodyHTML, footer, mk), mk)
+}
+
 func (d *Deps) editTrackNotFoundQuote(b *gotgbot.Bot, msg *gotgbot.Message) error {
 	if msg == nil {
 		return nil
 	}
-	mk := keyboards.DefaultActionMarkup()
-	return keyboards.EditRich(b, msg, keyboards.RichQuoteWithButtons(keyboards.TrackNotFoundHTML, mk), mk)
+	mk := keyboards.DefaultActionMarkupFor(d.Cfg)
+	return keyboards.EditRich(b, msg, keyboards.RichQuoteWithButtons(keyboards.TrackNotFoundQuoteHTML(d.Cfg), mk), mk)
 }
 
 func (d *Deps) replyTrackNotFoundQuote(b *gotgbot.Bot, msg *gotgbot.Message) (*gotgbot.Message, error) {
-	return d.replyActionQuote(b, msg, keyboards.TrackNotFoundHTML)
+	return d.replyActionQuote(b, msg, keyboards.TrackNotFoundQuoteHTML(d.Cfg))
 }
 
 func (d *Deps) reportTrackLookupFailure(b *gotgbot.Bot, target *gotgbot.Message, editExisting bool, op, query string, err error) {
@@ -135,9 +155,9 @@ func (d *Deps) reportTrackLookupFailure(b *gotgbot.Bot, target *gotgbot.Message,
 		if music.IsConfigOrAuthError(err) {
 			body := "<blockquote><p><code>" + keyboards.EscapeHTML(keyboards.SanitizeUserError(err)) + "</code></p></blockquote>"
 			if editExisting {
-				_ = d.editRichCard(b, target, "❌ API Error", body, d.Cfg.BotName())
+				_ = d.editRichCardIcon(b, target, "error", "API Error", body, d.Cfg.BotName())
 			} else {
-				_, _ = d.replyRichCard(b, target, "❌ API Error", body, d.Cfg.BotName())
+				_, _ = d.replyRichCardIcon(b, target, "error", "API Error", body, d.Cfg.BotName())
 			}
 			return
 		}
@@ -166,11 +186,11 @@ func (d *Deps) requireControlPermission(ctx context.Context, b *gotgbot.Bot, ext
 	}
 	allowed, err := d.Guard.CanControlPlayback(ctx, b, chat.Id, user.Id)
 	if err != nil {
-		_, _ = d.replyRichCard(b, msg, "❌ Permission Check Failed", "<blockquote><p><code>"+keyboards.EscapeHTML(err.Error())+"</code></p></blockquote>", d.Cfg.BotName())
+		_, _ = d.replyRichCardIcon(b, msg, "error", "Permission Check Failed", "<blockquote><p><code>"+keyboards.EscapeHTML(err.Error())+"</code></p></blockquote>", d.Cfg.BotName())
 		return false
 	}
 	if !allowed {
-		_, _ = d.replyActionQuote(b, msg, "🛡 <b>Admin or Auth User permission required.</b>")
+		_, _ = d.replyActionQuote(b, msg, keyboards.IconHTML(d.Cfg, "shield")+" <b>Admin or Auth User permission required.</b>")
 		return false
 	}
 	return true
@@ -218,9 +238,12 @@ func (d *Deps) SendTrackAudio(ctx context.Context, b *gotgbot.Bot, chatID int64,
 	_ = src
 
 	caption := fmt.Sprintf(
-		"🎵 <b>%s</b>\n<blockquote>⏱ <b>Duration:</b> %s\n⚡ <b>Quality:</b> HD Audio (%s)</blockquote>",
+		"%s <b>%s</b>\n<blockquote>%s <b>Duration:</b> %s\n%s <b>Quality:</b> HD Audio (%s)</blockquote>",
+		keyboards.IconHTML(d.Cfg, "music"),
 		keyboards.EscapeHTML(track.Title),
+		keyboards.IconHTML(d.Cfg, "time"),
 		keyboards.EscapeHTML(track.DurationText),
+		keyboards.IconHTML(d.Cfg, "bolt"),
 		keyboards.EscapeHTML(d.Cfg.BotName()),
 	)
 
@@ -236,5 +259,12 @@ func (d *Deps) SendTrackAudio(ctx context.Context, b *gotgbot.Bot, chatID int64,
 	}
 
 	_, err = b.SendAudio(chatID, gotgbot.InputFileByReader(filepath.Base(filePath), f), opts)
+	if err != nil && keyboards.ShouldFallbackCustomEmoji(err, caption) && keyboards.ContainsCustomEmojiHTML(caption) {
+		if f2, openErr := os.Open(filePath); openErr == nil {
+			defer f2.Close()
+			opts.Caption = keyboards.StripCustomEmojiHTML(caption)
+			_, err = b.SendAudio(chatID, gotgbot.InputFileByReader(filepath.Base(filePath), f2), opts)
+		}
+	}
 	return err
 }

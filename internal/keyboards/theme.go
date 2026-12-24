@@ -115,7 +115,7 @@ func ApplyColorPhase(markup gotgbot.InlineKeyboardMarkup, phase int) gotgbot.Inl
 }
 
 var (
-	sanitizeProviderRe = regexp.MustCompile(`(?i)\b(ritesh\s*api|yuki\s*api|anaya\s*api|riteshyt\.in|yukiapi\.site|ritesh|yuki|anayaapi_[a-z0-9_-]*)\b`)
+	sanitizeProviderRe = regexp.MustCompile(`(?i)\b(ritesh\s*api|yuki\s*api|velox\s*api|anaya\s*api|riteshyt\.in|yukiapi\.site|lrclib\.net|ritesh|yuki|velox|lrclib|anayaapi_[a-z0-9_-]*)\b`)
 	sanitizeURLRe      = regexp.MustCompile(`https?://[^\s"']+`)
 	sanitizeHTMLDocRe  = regexp.MustCompile(`(?is)(<!doctype\s+html|<html\b).*`)
 )
@@ -157,6 +157,14 @@ func MentionHTML(userID int64, displayName string) string {
 	return fmt.Sprintf(`<a href="tg://user?id=%d">%s</a>`, userID, EscapeHTML(name))
 }
 
+// WithButtonIcon attaches a custom emoji icon ID to btn when Premium Emoji is enabled.
+func WithButtonIcon(btn gotgbot.InlineKeyboardButton, cfg *config.Config, slot string) gotgbot.InlineKeyboardButton {
+	if id := ButtonIconID(cfg, slot); id != "" {
+		btn.IconCustomEmojiId = id
+	}
+	return btn
+}
+
 // URLButton creates a styled URL inline button.
 func URLButton(text, url, style string) gotgbot.InlineKeyboardButton {
 	return gotgbot.InlineKeyboardButton{
@@ -164,6 +172,11 @@ func URLButton(text, url, style string) gotgbot.InlineKeyboardButton {
 		Url:   normalizeButtonURL(url),
 		Style: style,
 	}
+}
+
+// URLButtonWithIcon creates a styled URL inline button with an optional custom emoji icon.
+func URLButtonWithIcon(cfg *config.Config, slot, text, url, style string) gotgbot.InlineKeyboardButton {
+	return WithButtonIcon(URLButton(text, url, style), cfg, slot)
 }
 
 func normalizeButtonURL(raw string) string {
@@ -183,6 +196,11 @@ func CallbackButton(text, data, style string) gotgbot.InlineKeyboardButton {
 	}
 }
 
+// CallbackButtonWithIcon creates a styled callback inline button with an optional custom emoji icon.
+func CallbackButtonWithIcon(cfg *config.Config, slot, text, data, style string) gotgbot.InlineKeyboardButton {
+	return WithButtonIcon(CallbackButton(text, data, style), cfg, slot)
+}
+
 // CopyButton creates a native clipboard copy button (Telegram Bot API CopyTextButton).
 func CopyButton(text, copyValue, style string) gotgbot.InlineKeyboardButton {
 	return gotgbot.InlineKeyboardButton{
@@ -192,46 +210,30 @@ func CopyButton(text, copyValue, style string) gotgbot.InlineKeyboardButton {
 	}
 }
 
-// DevButton builds the Developer button on /start.
+// CopyButtonWithIcon creates a native clipboard copy button with an optional custom emoji icon.
+func CopyButtonWithIcon(cfg *config.Config, slot, text, copyValue, style string) gotgbot.InlineKeyboardButton {
+	return WithButtonIcon(CopyButton(text, copyValue, style), cfg, slot)
+}
+
+// DevButton builds the proportional Developer button.
 // If OWNER_URL is configured in .env it uses that URL; otherwise it triggers
 // the "dev:info" callback that displays the Owner's Telegram ID.
 func DevButton(cfg *config.Config, style string, forceCallback bool) gotgbot.InlineKeyboardButton {
 	const label = "Developer"
-	if !forceCallback && cfg.OwnerURL != "" {
-		return URLButton(label, cfg.OwnerURL, style)
+	if !forceCallback && cfg != nil && cfg.OwnerURL != "" {
+		return URLButtonWithIcon(cfg, "btn_dev", label, cfg.OwnerURL, style)
 	}
-	return CallbackButton(label, "dev:info", style)
+	return CallbackButtonWithIcon(cfg, "btn_dev", label, "dev:info", style)
 }
 
-// ProgressBar renders a waveform-style progress indicator matching Screenshot 5.
-func ProgressBar(elapsedSec, totalSec int) string {
-	const slots = 22
-	if totalSec <= 0 {
-		return "» •" + strings.Repeat("|", slots) + "• LIVE"
-	}
-	if elapsedSec < 0 {
-		elapsedSec = 0
-	}
-	if elapsedSec > totalSec {
-		elapsedSec = totalSec
-	}
-	pos := (elapsedSec * slots) / totalSec
-	if pos >= slots {
-		pos = slots - 1
-	}
+const staticWaveformBar = "» •।।||।|॥||||॥।|॥।|।|॥||||॥।|॥।•"
 
-	var b strings.Builder
-	b.WriteString("» ")
-	for i := 0; i < slots; i++ {
-		if i == pos {
-			b.WriteRune('◉')
-		} else if i%4 == 0 {
-			b.WriteRune('•')
-		} else {
-			b.WriteRune('|')
-		}
+// ProgressBar renders the static stylized waveform bar for the Now Playing card.
+func ProgressBar(_, totalSec int) string {
+	if totalSec <= 0 {
+		return staticWaveformBar + " LIVE"
 	}
-	return b.String()
+	return staticWaveformBar
 }
 
 // OpenMediaInput opens a local file path or wraps an HTTP/file_id reference for gotgbot.
@@ -273,6 +275,22 @@ func SendPhotoWithMarkup(
 		if err == nil {
 			return msg, nil
 		}
+		if ShouldFallbackCustomEmoji(err, caption) {
+			safeCap := StripCustomEmojiHTML(caption)
+			safeMK := StripButtonCustomEmojiIDs(markup)
+			input2, cleanup2, err2 := OpenMediaInput(mediaRef)
+			if err2 == nil {
+				defer cleanup2()
+				if msg2, sendErr := b.SendPhoto(chatID, input2, &gotgbot.SendPhotoOpts{
+					Caption:               safeCap,
+					ParseMode:             "HTML",
+					ShowCaptionAboveMedia: showAbove,
+					ReplyMarkup:           safeMK,
+				}); sendErr == nil {
+					return msg2, nil
+				}
+			}
+		}
 		if isButtonUserError(err) {
 			safeMarkup := replaceDevURLWithCallback(markup)
 			input2, cleanup2, err2 := OpenMediaInput(mediaRef)
@@ -292,6 +310,12 @@ func SendPhotoWithMarkup(
 		ParseMode:   "HTML",
 		ReplyMarkup: markup,
 	})
+	if err != nil && ShouldFallbackCustomEmoji(err, caption) {
+		return b.SendMessage(chatID, StripCustomEmojiHTML(caption), &gotgbot.SendMessageOpts{
+			ParseMode:   "HTML",
+			ReplyMarkup: StripButtonCustomEmojiIDs(markup),
+		})
+	}
 	if err != nil && isButtonUserError(err) {
 		return b.SendMessage(chatID, caption, &gotgbot.SendMessageOpts{
 			ParseMode:   "HTML",
@@ -358,7 +382,9 @@ func replaceDevURLWithCallback(markup gotgbot.InlineKeyboardMarkup) gotgbot.Inli
 		copy(newRow, row)
 		for j, btn := range newRow {
 			if strings.HasPrefix(btn.Url, "tg://user?id=") {
-				newRow[j] = CallbackButton(btn.Text, "dev:info", btn.Style)
+				rep := CallbackButton(btn.Text, "dev:info", btn.Style)
+				rep.IconCustomEmojiId = btn.IconCustomEmojiId
+				newRow[j] = rep
 			}
 		}
 		rows[i] = newRow

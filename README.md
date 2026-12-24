@@ -9,15 +9,16 @@ A high-concurrency, modular **Telegram Group Voice Chat & Music Downloader Bot**
   - Voice Chat Engine: `github.com/annihilatorrrr/gotgcall` (Pion WebRTC v4 + `ffmpeg`, shared UDP mux)
   - MTProto Assistant: `github.com/amarnathcjd/gogram` with **native pure-Go Pyrogram String Session (v1 & v2)**, Telethon, and Gogram session support (`internal/voice/session.go`)
   - Database: Official MongoDB Go Driver (`go.mongodb.org/mongo-driver/v2`)
-- **Dynamic Identity**:
+- **Dynamic Identity & Icons**:
   - Automatically fetches the bot's Telegram `FirstName` and `@Username` via `GetMe()` on startup (leave `BOT_NAME=` empty in `.env`).
-  - Displays the **`Developer`** button (opens `OWNER_URL` if set, or displays `OWNER_ID` popup) with clean music-only Start & Now Playing controls (no Mini App / Room buttons).
+  - Uses monochrome icons by default, with optional Telegram Premium custom emoji support via `PREMIUM_EMOJI_ENABLED=true` and `EMOJI_CONFIG_PATH=assets/emojis.json`.
+  - Displays the **`Developer`** and **`Source Code`** buttons with clean music-only Start & Now Playing controls (no Mini App / Room buttons).
 - **ANAYA Music API Pipeline (`internal/music/service.go`)**:
   - Uses your self-hosted **ANAYA Music API** (`ANAYA_API_BASE` + optional `ANAYA_API_BACKUP` failover with `ANAYA_API_KEY`).
   - Supports YouTube search/info/playlists, external platform extraction, synced/plain lyrics, TTL metadata & disk caching, in-flight download deduplication, rate-limit (`429`) cooldown tracking, and bounded download concurrency.
 - **Full Voice Chat & Bot Features**:
-  - `/play`, `/vplay`, `/cplay`, `/pause`, `/resume`, `/stop`, `/skip`, `/queue`, `/shuffle`, `/seek`, `/seekback`, `/loop`, `/autoplay`, `/speed` (`0.5x–2.0x`), `/song`, `/lyrics`, `/search`, `/extract`
-  - **Guest Mode**, **Smart Autoplay** (peer-artist discovery & cooldowns), **Logger Group** add/remove & PM `/start` cards, and **`/broadcast` / `/gcast` with inline buttons** (`-btn`, `-user`, `-pin`, reply button auto-copy).
+  - `/play`, `/playforce`, `/vplay`, `/vplayforce`, `/cplay`, `/cplayforce`, `/pause`, `/resume`, `/stop`, `/skip`, `/askip`, `/queue <song/url>` (adds to queue), `/clearqueue`, `/shuffle`, `/seek`, `/seekback`, `/loop`, `/autoplay`, `/speed` (`0.5x–2.0x`), `/song`, `/lyrics`, `/search`, `/yt`, `/thumb`, `/tagall`, `/cancel`
+  - **Guest Mode**, **Smart Autoplay** (Radio Mix + peer-artist discovery + optional OpenAI-compatible AI curator), **Logger Group** add/remove & PM `/start` cards, **YouTube Video Search** (`sp=EgIQAQ==`) for `/vplay`, **IPv4 HTTP/1.1 polling**, and **`/broadcast` / `/gcast` with inline buttons** (`-btn`, `-user`, `-pin`, reply button auto-copy).
 
 ## Prerequisites (Linux VPS)
 
@@ -41,6 +42,7 @@ Key environment variables:
 - `SUPPORT_URL`, `UPDATES_URL`, `JOIN_URL`: Links for Start and Help buttons
 - `MONGO_URI`, `MONGO_DB`: MongoDB connection string and database name
 - `ANAYA_API_BASE`, `ANAYA_API_KEY`, `ANAYA_API_BACKUP`: Base URL, API key, and optional backup failover URL for your self-hosted ANAYA Music API
+- `PREMIUM_EMOJI_ENABLED`, `EMOJI_CONFIG_PATH`: Optional Telegram Premium custom emoji icons (`assets/emojis.json`)
 
 ## Build & Run
 

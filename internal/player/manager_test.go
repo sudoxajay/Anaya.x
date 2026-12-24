@@ -122,6 +122,7 @@ func TestAutoplayPrefetchesAndPlaysInstantlyOnEndAndSkip(t *testing.T) {
 		MaxConcurrentDownloads: 4,
 		MaxQueueSize:           50,
 		AutoplayDefault:        true,
+		FFmpegPath:             "nonexistent-ffmpeg-binary",
 	}
 	svc := music.NewService(
 		music.NewAnayaClient(srv.URL, srv.URL, "akey", 5*time.Second, 10*time.Second),
@@ -211,6 +212,7 @@ func TestForcePlayInterruptsCurrentWithoutClearingQueue(t *testing.T) {
 		HTTPTimeout:            5 * time.Second,
 		MaxConcurrentDownloads: 4,
 		MaxQueueSize:           50,
+		FFmpegPath:             "nonexistent-ffmpeg-binary",
 	}
 	svc := music.NewService(
 		music.NewAnayaClient(srv.URL, srv.URL, "akey", 5*time.Second, 10*time.Second),

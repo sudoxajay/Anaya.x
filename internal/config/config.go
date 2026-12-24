@@ -39,7 +39,9 @@ type Config struct {
 	StartMedia string
 	HelpImage  string
 	// PlayerVideo (optional) replaces the YouTube thumbnail on the Now Playing card with this video (HTTPS URL or local path).
-	PlayerVideo string
+	PlayerVideo         string
+	PremiumEmojiEnabled bool
+	EmojiConfigPath     string
 
 	MongoURI string
 	MongoDB  string
@@ -94,6 +96,8 @@ func Load(envFiles ...string) (*Config, error) {
 		StartMedia:             envString("START_MEDIA", "assets/welcome.png"),
 		HelpImage:              envString("HELP_IMAGE", "assets/help.png"),
 		PlayerVideo:            strings.TrimSpace(os.Getenv("PLAYER_VIDEO")),
+		PremiumEmojiEnabled:    envBool("PREMIUM_EMOJI_ENABLED", envBool("PREMIUM_EMOJI", false)),
+		EmojiConfigPath:        envString("EMOJI_CONFIG_PATH", "assets/emojis.json"),
 		MongoURI:               envString("MONGO_URI", "mongodb://localhost:27017"),
 		MongoDB:                envString("MONGO_DB", "anayamusic"),
 		AnayaAPIBase:           strings.TrimRight(normalizeWebURL(os.Getenv("ANAYA_API_BASE")), "/"),
@@ -265,6 +269,34 @@ func (c *Config) IsOwner(userID int64) bool {
 func (c *Config) IsStaticSudo(userID int64) bool {
 	_, ok := c.SudoUsers[userID]
 	return ok
+}
+
+// IsPremiumEmojiEnabled reports whether Telegram Premium custom emoji icons are enabled.
+func (c *Config) IsPremiumEmojiEnabled() bool {
+	if c == nil {
+		return false
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.PremiumEmojiEnabled
+}
+
+// SetPremiumEmojiEnabled updates the runtime Telegram Premium custom emoji toggle.
+func (c *Config) SetPremiumEmojiEnabled(enabled bool) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.PremiumEmojiEnabled = enabled
+	c.mu.Unlock()
+}
+
+// ResolvedEmojiConfigPath returns the configured JSON path for emoji IDs (default assets/emojis.json).
+func (c *Config) ResolvedEmojiConfigPath() string {
+	if c != nil && strings.TrimSpace(c.EmojiConfigPath) != "" {
+		return strings.TrimSpace(c.EmojiConfigPath)
+	}
+	return "assets/emojis.json"
 }
 
 func normalizeTelegramURL(raw string) string {

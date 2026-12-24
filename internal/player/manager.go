@@ -52,7 +52,7 @@ type callLifecycleEngine interface {
 }
 
 // QueuedTrack holds track metadata and requester info inside a chat queue.
-const autoplayRequesterName = "🎵 ᴀᴜᴛᴏᴘʟᴀʏ"
+const autoplayRequesterName = "♪ ᴀᴜᴛᴏᴘʟᴀʏ"
 
 type QueuedTrack struct {
 	Track         *music.Track
@@ -60,6 +60,7 @@ type QueuedTrack struct {
 	RequesterName string
 	IsVideo       bool
 	IsAutoplay    bool
+	Verified      bool
 }
 
 // ChatState holds active playback, queue, history, and pre-fetched autoplay state for one chat.
@@ -93,22 +94,22 @@ type ChatState struct {
 	// FavArtists counts artists the chat played on purpose (manual /play), used to boost familiar singers.
 	FavArtists map[string]int
 	// RecentArtists holds artist keys of the last few tracks so Autoplay avoids bouncing back to them.
-	RecentArtists  []string
-	IsPlaying      bool
-	IsPaused       bool
-	LoopMode       database.LoopMode
-	Autoplay       bool
-	Speed          float64
-	PanelChatID    int64
-	PanelMessageID int64
-	PanelThumbID   string
-	PanelThumbRef  string
-	LastRenderKey  string
-	ColorPhase     int
-	RateLimitUntil time.Time
-	StartedAt      time.Time
-	BaseOffsetSec  int
-	ProgressCancel context.CancelFunc
+	RecentArtists        []string
+	IsPlaying            bool
+	IsPaused             bool
+	LoopMode             database.LoopMode
+	Autoplay             bool
+	Speed                float64
+	PanelChatID          int64
+	PanelMessageID       int64
+	PanelThumbID         string
+	PanelThumbRef        string
+	LastRenderKey        string
+	ColorPhase           int
+	RateLimitUntil       time.Time
+	AssistantJoinedUntil time.Time
+	StartedAt            time.Time
+	BaseOffsetSec        int
 }
 
 // Manager coordinates multi-group music playback across all Telegram chats.
@@ -367,8 +368,6 @@ func (m *Manager) ForcePlay(
 	st.opMu.Lock()
 	defer st.opMu.Unlock()
 
-	m.stopProgressLoop(st)
-
 	st.mu.Lock()
 	if err := m.applyTargetCallLocked(ctx, st, chatID, useChannel); err != nil {
 		st.mu.Unlock()
@@ -445,22 +444,32 @@ func (m *Manager) ensureTrackDownloaded(ctx context.Context, qt *QueuedTrack) er
 	filePath := qt.Track.LocalPath
 	if filePath != "" {
 		if info, err := os.Stat(filePath); err == nil && info.Size() >= 1024 {
-			if vErr := music.VerifyPlayableMedia(filePath, m.cfg.FFmpegPath); vErr == nil {
-				music.PopulateTrackDuration(qt.Track, m.cfg.FFmpegPath)
+			if qt.Verified {
 				return nil
-			} else {
-				m.logger.Warn("discarding unreadable cached media file", "path", filePath, "error", vErr)
-				_ = os.Remove(filePath)
-				m.music.InvalidateFile(qt.Track, qt.IsVideo)
 			}
+			durSec, vErr := music.VerifyAndProbeMedia(filePath, m.cfg.FFmpegPath, qt.IsVideo)
+			if vErr == nil {
+				if qt.Track.DurationSec <= 0 && durSec > 0 {
+					qt.Track.DurationSec = durSec
+					qt.Track.DurationText = music.FormatDuration(durSec)
+				}
+				music.PopulateTrackDuration(qt.Track, m.cfg.FFmpegPath)
+				qt.Verified = true
+				return nil
+			}
+			m.logger.Warn("discarding unreadable cached media file", "path", filePath, "error", vErr)
+			_ = os.Remove(filePath)
+			m.music.InvalidateFile(qt.Track, qt.IsVideo)
 		}
 		qt.Track.LocalPath = ""
+		qt.Verified = false
 	}
 	dlCtx, cancel := context.WithTimeout(ctx, m.cfg.DownloadTimeout)
 	defer cancel()
 	downloadedPath, srcName, err := m.music.DownloadTrack(dlCtx, qt.Track, qt.IsVideo)
 	if err == nil && downloadedPath != "" {
-		if vErr := music.VerifyPlayableMedia(downloadedPath, m.cfg.FFmpegPath); vErr != nil {
+		durSec, vErr := music.VerifyAndProbeMedia(downloadedPath, m.cfg.FFmpegPath, qt.IsVideo)
+		if vErr != nil {
 			m.logger.Warn("downloaded file failed media verification", "path", downloadedPath, "source", srcName, "error", vErr)
 			_ = os.Remove(downloadedPath)
 			m.music.InvalidateFile(qt.Track, qt.IsVideo)
@@ -469,8 +478,12 @@ func (m *Manager) ensureTrackDownloaded(ctx context.Context, qt *QueuedTrack) er
 			}
 			return fmt.Errorf("%w: %v", ErrTrackNotFound, vErr)
 		}
+		if qt.Track.DurationSec <= 0 && durSec > 0 {
+			qt.Track.DurationSec = durSec
+			qt.Track.DurationText = music.FormatDuration(durSec)
+		}
 	}
-	if err != nil && qt.IsAutoplay && qt.Track != nil {
+	if err != nil && qt.IsAutoplay && qt.Track != nil && !music.IsConfigOrAuthError(err) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 		music.MarkTrackFailed(qt.Track.ID)
 	}
 	if err != nil {
@@ -481,6 +494,7 @@ func (m *Manager) ensureTrackDownloaded(ctx context.Context, qt *QueuedTrack) er
 		return fmt.Errorf("%w: %v", ErrTrackNotFound, err)
 	}
 	qt.Track.LocalPath = downloadedPath
+	qt.Verified = true
 	if srcName != "" && srcName != "cache" {
 		qt.Track.Source = srcName
 	}
@@ -489,8 +503,6 @@ func (m *Manager) ensureTrackDownloaded(ctx context.Context, qt *QueuedTrack) er
 }
 
 func (m *Manager) startTrackLockedOut(ctx context.Context, st *ChatState, callChatID int64, qt *QueuedTrack, speed float64, allowCreateVC bool, expectedGen uint64) error {
-	m.stopProgressLoop(st)
-
 	if err := m.ensureTrackDownloaded(ctx, qt); err != nil {
 		return err
 	}
@@ -503,30 +515,7 @@ func (m *Manager) startTrackLockedOut(ctx context.Context, st *ChatState, callCh
 		return context.Canceled
 	}
 
-	if err := m.ensureAssistantInChat(callChatID); err != nil {
-		if errors.Is(err, ErrMissingInvitePerm) {
-			return err
-		}
-		m.logger.Debug("assistant auto-join check note", "chat_id", callChatID, "error", err)
-	}
-
-	voiceTimeout := 35 * time.Second
-	if qt.IsVideo {
-		voiceTimeout = 45 * time.Second
-	}
-	voiceCtx, voiceCancel := context.WithTimeout(ctx, voiceTimeout)
-	var err error
-	if !allowCreateVC {
-		if lc, ok := m.voice.(callLifecycleEngine); ok {
-			err = lc.PlayExisting(voiceCtx, callChatID, filePath, qt.IsVideo, speed)
-		} else {
-			err = m.voice.Play(voiceCtx, callChatID, filePath, qt.IsVideo, speed)
-		}
-	} else {
-		err = m.voice.Play(voiceCtx, callChatID, filePath, qt.IsVideo, speed)
-	}
-	voiceCancel()
-	if err != nil {
+	if err := m.playVoiceWithPeerRetry(ctx, callChatID, filePath, qt.IsVideo, speed, allowCreateVC); err != nil {
 		return err
 	}
 
@@ -558,7 +547,6 @@ func (m *Manager) startTrackLockedOut(ctx context.Context, st *ChatState, callCh
 	}
 
 	go m.publishNowPlaying(st, expectedGen)
-	m.startProgressLoop(st)
 	m.scheduleAutoplayPrefetch(st)
 	return nil
 }
@@ -874,8 +862,9 @@ func (m *Manager) scheduleAutoplayPrefetch(st *ChatState) {
 			candidates = found
 		}
 
-		// Try up to 4 ranked candidates so a single dead upstream track never stalls Autoplay.
-		var chosen *music.Track
+		// Try up to 4 ranked candidates, verifying media playability in the background
+		// so a dead or corrupt upstream stream never stalls or kills the VC on track change.
+		var chosen *QueuedTrack
 		var remaining []music.Track
 		limit := len(candidates)
 		if limit > 4 {
@@ -886,21 +875,24 @@ func (m *Manager) scheduleAutoplayPrefetch(st *ChatState) {
 				return
 			}
 			cand := candidates[i]
-			path, srcName, err := m.music.DownloadTrack(prefetchCtx, &cand, isVid)
+			qt := &QueuedTrack{
+				Track:         &cand,
+				RequesterID:   0,
+				RequesterName: autoplayRequesterName,
+				IsAutoplay:    true,
+				IsVideo:       isVid,
+			}
+			candCtx, candCancel := context.WithTimeout(prefetchCtx, 15*time.Second)
+			err := m.ensureTrackDownloaded(candCtx, qt)
+			candCancel()
 			if err != nil {
-				if prefetchCtx.Err() == nil {
+				if prefetchCtx.Err() == nil && !music.IsConfigOrAuthError(err) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 					music.MarkTrackFailed(cand.ID)
-					m.logger.Debug("autoplay prefetch candidate download failed, trying next", "chat_id", st.ChatID, "track", cand.Title, "error", err)
+					m.logger.Debug("autoplay prefetch candidate failed, trying next", "chat_id", st.ChatID, "track", cand.Title, "error", err)
 				}
 				continue
 			}
-			cand.LocalPath = path
-			cand.IsVideo = isVid
-			if srcName != "" && srcName != "cache" {
-				cand.Source = srcName
-			}
-			music.PopulateTrackDuration(&cand, m.cfg.FFmpegPath)
-			chosen = &cand
+			chosen = qt
 			if i+1 < len(candidates) {
 				remaining = append(remaining, candidates[i+1:]...)
 			}
@@ -919,19 +911,13 @@ func (m *Manager) scheduleAutoplayPrefetch(st *ChatState) {
 			st.Current.Track.ID == seedTrack.ID &&
 			len(st.Queue) == 0
 		if stillEligible {
-			st.PreparedAutoplay = &QueuedTrack{
-				Track:         chosen,
-				RequesterID:   0,
-				RequesterName: autoplayRequesterName,
-				IsAutoplay:    true,
-				IsVideo:       isVid,
-			}
+			st.PreparedAutoplay = chosen
 			st.AutoplayPool = trimAutoplayPool(remaining, maxAutoplayPool)
 		}
 		st.mu.Unlock()
 
 		if stillEligible {
-			m.logger.Info("autoplay track preloaded and ready", "chat_id", st.ChatID, "seed", seedTrack.Title, "next", chosen.Title)
+			m.logger.Info("autoplay track preloaded and ready", "chat_id", st.ChatID, "seed", seedTrack.Title, "next", chosen.Track.Title)
 			m.refreshPanel(st)
 			m.prefetchSecondAutoplay(prefetchCtx, st, seedTrack.ID)
 		}
@@ -1001,27 +987,26 @@ func (m *Manager) prefetchSecondAutoplay(ctx context.Context, st *ChatState, see
 			return
 		}
 		cand := ordered[i]
-		path, srcName, err := m.music.DownloadTrack(ctx, &cand, isVid)
+		qt := &QueuedTrack{
+			Track:         &cand,
+			RequesterID:   0,
+			RequesterName: autoplayRequesterName,
+			IsVideo:       isVid,
+			IsAutoplay:    true,
+		}
+		candCtx, candCancel := context.WithTimeout(ctx, 15*time.Second)
+		err := m.ensureTrackDownloaded(candCtx, qt)
+		candCancel()
 		if err != nil {
-			music.MarkTrackFailed(cand.ID)
+			if ctx.Err() == nil && !music.IsConfigOrAuthError(err) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+				music.MarkTrackFailed(cand.ID)
+			}
 			continue
 		}
-		cand.LocalPath = path
-		cand.IsVideo = isVid
-		if srcName != "" && srcName != "cache" {
-			cand.Source = srcName
-		}
-		music.PopulateTrackDuration(&cand, m.cfg.FFmpegPath)
 		st.mu.Lock()
 		if ctx.Err() == nil && st.Autoplay && st.IsPlaying && st.Current != nil && st.Current.Track != nil &&
 			st.Current.Track.ID == seedID && len(st.Queue) == 0 && st.PreparedAutoplay == head && st.PreparedAutoplayNext == nil {
-			st.PreparedAutoplayNext = &QueuedTrack{
-				Track:         &cand,
-				RequesterID:   0,
-				RequesterName: autoplayRequesterName,
-				IsVideo:       isVid,
-				IsAutoplay:    true,
-			}
+			st.PreparedAutoplayNext = qt
 			st.AutoplayPool = trimAutoplayPool(ordered[i+1:], maxAutoplayPool)
 			m.logger.Info("second autoplay track preloaded", "chat_id", st.ChatID, "next", cand.Title)
 		}
@@ -1046,6 +1031,36 @@ func (m *Manager) updateSessionVibeLocked(st *ChatState, tr *music.Track, isManu
 	profile := music.ClassifyVibe(*tr)
 
 	if isManual {
+		previous := st.SessionVibe
+		clearHistory := false
+		genreChanged := false
+		if previous != nil && profile.Confidence >= 0.5 {
+			genreChanged = profile.Genre != "" && previous.Genre != "" && profile.Genre != previous.Genre
+			moodChanged := profile.Mood != "" && previous.Mood != "" && profile.Mood != previous.Mood
+			versionChanged := profile.Version != "" && profile.Version != "original" && previous.Version != profile.Version
+			energyDelta := profile.Energy - previous.Energy
+			if energyDelta < 0 {
+				energyDelta = -energyDelta
+			}
+			energyChanged := profile.Energy > 0 && previous.Energy > 0 && energyDelta >= 2
+			clearHistory = genreChanged || moodChanged || versionChanged || energyChanged
+		}
+		if clearHistory {
+			// A manually selected track is a clear radio-station change. Old session
+			// seeds would otherwise add their YouTube mixes to discovery and pull the
+			// previous genre back into Autoplay.
+			st.VibeHistory = []music.VibeProfile{profile}
+			st.RecentTracks = nil
+			st.RecentArtists = nil
+			if genreChanged {
+				st.FavArtists = make(map[string]int)
+			}
+			bumpFavArtistsLocked(st, tr)
+			st.LastManualVibe = &profile
+			cp := profile
+			st.SessionVibe = &cp
+			return
+		}
 		bumpFavArtistsLocked(st, tr)
 		st.LastManualVibe = &profile
 		if profile.Confidence >= 0.65 && profile.Genre != "" {
@@ -1056,6 +1071,16 @@ func (m *Manager) updateSessionVibeLocked(st *ChatState, tr *music.Track, isManu
 				return
 			}
 		} else if st.SessionVibe != nil && st.SessionVibe.Genre != "" {
+			if profile.Genre == "" && profile.Mood == "" && isDistinctManualGenre(st.SessionVibe.Genre) {
+				// Avoid dragging a very specific prior station (e.g. phonk/devotional) into an unrelated manual song.
+				st.VibeHistory = nil
+				st.RecentTracks = nil
+				st.RecentArtists = nil
+				st.LastManualVibe = nil
+				st.SessionVibe = nil
+				bumpFavArtistsLocked(st, tr)
+				return
+			}
 			st.VibeHistory = append(st.VibeHistory, profile)
 			if len(st.VibeHistory) > maxVibeHistory {
 				st.VibeHistory = st.VibeHistory[len(st.VibeHistory)-maxVibeHistory:]
@@ -1072,6 +1097,17 @@ func (m *Manager) updateSessionVibeLocked(st *ChatState, tr *music.Track, isManu
 	st.SessionVibe = &agg
 }
 
+const assistantMemberCacheTTL = 5 * time.Minute
+
+func isDistinctManualGenre(genre string) bool {
+	switch genre {
+	case "phonk", "devotional", "classical", "haryanvi", "south", "bhojpuri", "rock", "edm", "marathi", "gujarati", "bengali":
+		return true
+	default:
+		return false
+	}
+}
+
 func (m *Manager) ensureAssistantInChat(callChatID int64) error {
 	if !m.voice.Ready() || m.bot == nil {
 		return nil
@@ -1082,18 +1118,39 @@ func (m *Manager) ensureAssistantInChat(callChatID int64) error {
 			return nil
 		}
 	}
+	if st := m.lookupStateByChatOrCall(callChatID); st != nil {
+		st.mu.Lock()
+		cachedOK := time.Now().Before(st.AssistantJoinedUntil)
+		st.mu.Unlock()
+		if cachedOK {
+			return nil
+		}
+	}
 	assistID, _ := m.voice.AssistantInfo()
 	if assistID <= 0 {
 		return nil
+	}
+	markJoined := func() {
+		if st := m.lookupStateByChatOrCall(callChatID); st != nil {
+			st.mu.Lock()
+			st.AssistantJoinedUntil = time.Now().Add(assistantMemberCacheTTL)
+			st.mu.Unlock()
+		}
 	}
 	member, err := m.bot.GetChatMember(callChatID, assistID, nil)
 	if err == nil {
 		status := member.GetStatus()
 		if rm, ok := member.(gotgbot.ChatMemberRestricted); ok {
 			if rm.IsMember {
+				markJoined()
 				return nil
 			}
-		} else if status != "left" && status != "kicked" {
+		} else if status == "kicked" {
+			if _, unbanErr := m.bot.UnbanChatMember(callChatID, assistID, &gotgbot.UnbanChatMemberOpts{OnlyIfBanned: true}); unbanErr != nil {
+				return fmt.Errorf("assistant is banned in this group — please unban the assistant first: %w", unbanErr)
+			}
+		} else if status != "left" {
+			markJoined()
 			return nil
 		}
 	}
@@ -1102,6 +1159,7 @@ func (m *Manager) ensureAssistantInChat(callChatID int64) error {
 	// approve it right away so it can enter the group and join the VC immediately.
 	if ok, appErr := m.bot.ApproveChatJoinRequest(callChatID, assistID, nil); appErr == nil && ok {
 		m.logger.Info("approved pending assistant join request", "chat_id", callChatID, "assistant_id", assistID)
+		markJoined()
 		return nil
 	}
 
@@ -1120,19 +1178,116 @@ func (m *Manager) ensureAssistantInChat(callChatID int64) error {
 		}
 	}
 
-	invite, err := m.bot.ExportChatInviteLink(callChatID, nil)
+	invite, err := fetchChatInviteLink(m.bot, callChatID)
 	if err != nil {
-		if link, cErr := m.bot.CreateChatInviteLink(callChatID, &gotgbot.CreateChatInviteLinkOpts{MemberLimit: 1}); cErr == nil && link != nil && link.InviteLink != "" {
-			invite = link.InviteLink
-		} else {
-			if isInvitePermissionError(err) {
-				return ErrMissingInvitePerm
-			}
-			return err
-		}
+		return err
 	}
 
+	if err := m.joinInviteAndApproveIfRequested(callChatID, assistID, invite); err != nil {
+		return err
+	}
+	markJoined()
+	return nil
+}
+
+func (m *Manager) clearAssistantMemberCache(callChatID int64) {
+	if st := m.lookupStateByChatOrCall(callChatID); st != nil {
+		st.mu.Lock()
+		st.AssistantJoinedUntil = time.Time{}
+		st.mu.Unlock()
+	}
+}
+
+func (m *Manager) playVoiceWithPeerRetry(ctx context.Context, callChatID int64, filePath string, isVideo bool, speed float64, allowCreateVC bool) error {
+	joinErr := m.ensureAssistantInChat(callChatID)
+	if joinErr != nil {
+		if errors.Is(joinErr, ErrMissingInvitePerm) || isAssistantJoinBlockedError(joinErr) {
+			return joinErr
+		}
+		m.logger.Debug("assistant auto-join check note", "chat_id", callChatID, "error", joinErr)
+	}
+
+	voiceTimeout := 35 * time.Second
+	if isVideo {
+		voiceTimeout = 45 * time.Second
+	}
+	voiceCtx, voiceCancel := context.WithTimeout(ctx, voiceTimeout)
+	err := m.invokeVoicePlay(voiceCtx, callChatID, filePath, isVideo, speed, allowCreateVC)
+	voiceCancel()
+	if err != nil && isUnresolvedChatError(err) {
+		m.clearAssistantMemberCache(callChatID)
+		if warmErr := m.warmAssistantChatPeer(callChatID); warmErr == nil {
+			retryCtx, retryCancel := context.WithTimeout(ctx, voiceTimeout)
+			err = m.invokeVoicePlay(retryCtx, callChatID, filePath, isVideo, speed, allowCreateVC)
+			retryCancel()
+		} else {
+			m.logger.Debug("assistant peer warmup skipped", "chat_id", callChatID, "error", warmErr)
+		}
+	}
+	if err != nil && joinErr != nil && isUnresolvedChatError(err) {
+		return fmt.Errorf("%w (auto-join: %v)", err, joinErr)
+	}
+	return err
+}
+
+func (m *Manager) invokeVoicePlay(ctx context.Context, callChatID int64, filePath string, isVideo bool, speed float64, allowCreateVC bool) error {
+	if !allowCreateVC {
+		if lc, ok := m.voice.(callLifecycleEngine); ok {
+			return lc.PlayExisting(ctx, callChatID, filePath, isVideo, speed)
+		}
+	}
+	return m.voice.Play(ctx, callChatID, filePath, isVideo, speed)
+}
+
+func fetchChatInviteLink(bot *gotgbot.Bot, chatID int64) (string, error) {
+	invite, err := bot.ExportChatInviteLink(chatID, nil)
+	if err == nil && invite != "" {
+		return invite, nil
+	}
+	if link, cErr := bot.CreateChatInviteLink(chatID, &gotgbot.CreateChatInviteLinkOpts{MemberLimit: 1}); cErr == nil && link != nil && link.InviteLink != "" {
+		return link.InviteLink, nil
+	}
+	if isInvitePermissionError(err) {
+		return "", ErrMissingInvitePerm
+	}
+	return "", err
+}
+
+func (m *Manager) warmAssistantChatPeer(callChatID int64) error {
+	if !m.voice.Ready() || m.bot == nil {
+		return errors.New("voice or bot unavailable")
+	}
+	if chat, err := m.bot.GetChat(callChatID, nil); err == nil && chat != nil && strings.TrimSpace(chat.Username) != "" {
+		if joinErr := m.voice.JoinInviteLink("@" + strings.TrimSpace(chat.Username)); joinErr == nil || isAlreadyParticipantError(joinErr) {
+			return nil
+		}
+	}
+	invite, err := fetchChatInviteLink(m.bot, callChatID)
+	if err != nil {
+		return err
+	}
+	assistID, _ := m.voice.AssistantInfo()
 	return m.joinInviteAndApproveIfRequested(callChatID, assistID, invite)
+}
+
+func isUnresolvedChatError(err error) bool {
+	if err == nil {
+		return false
+	}
+	low := strings.ToLower(err.Error())
+	return strings.Contains(low, "could not resolve chat") ||
+		strings.Contains(low, "missing from cache") ||
+		strings.Contains(low, "there is no channel with id")
+}
+
+func isAssistantJoinBlockedError(err error) bool {
+	if err == nil {
+		return false
+	}
+	low := strings.ToLower(err.Error())
+	return strings.Contains(low, "assistant is banned") ||
+		strings.Contains(low, "user_banned_in_channel") ||
+		strings.Contains(low, "channels_too_much")
 }
 
 func (m *Manager) joinInviteAndApproveIfRequested(callChatID, assistID int64, invite string) error {
@@ -1195,10 +1350,10 @@ func isInvitePermissionError(err error) bool {
 	low := strings.ToLower(err.Error())
 	return strings.Contains(low, "not enough rights") ||
 		strings.Contains(low, "chat_admin_required") ||
-		strings.Contains(low, "administrator") ||
+		strings.Contains(low, "need administrator rights") ||
 		strings.Contains(low, "no rights") ||
 		strings.Contains(low, "can't invite") ||
-		strings.Contains(low, "invite")
+		strings.Contains(low, "invite_users")
 }
 
 func (m *Manager) handleStreamEnd(callChatID int64, streamErr error) {
@@ -1240,8 +1395,6 @@ func (m *Manager) advanceNext(ctx context.Context, st *ChatState, manualSkip boo
 			st.opMu.Unlock()
 		}
 	}()
-
-	m.stopProgressLoop(st)
 
 	st.mu.Lock()
 	cancelPrefetchLocked(st)
@@ -1343,7 +1496,7 @@ func (m *Manager) advanceNext(ctx context.Context, st *ChatState, manualSkip boo
 				IsAutoplay:    true,
 				IsVideo:       isVid,
 			}
-			dlCtx, dlCancel := context.WithTimeout(ctx, 22*time.Second)
+			dlCtx, dlCancel := context.WithTimeout(ctx, 12*time.Second)
 			dlErr := m.ensureTrackDownloaded(dlCtx, qt)
 			dlCancel()
 			if dlErr != nil {
@@ -1503,8 +1656,6 @@ func (m *Manager) HandleCallEnded(_ context.Context, chatOrCallID int64) {
 	st.opMu.Lock()
 	defer st.opMu.Unlock()
 
-	m.stopProgressLoop(st)
-
 	st.mu.Lock()
 	active := st.IsPlaying || st.Current != nil || len(st.Queue) > 0 || st.PreparedAutoplay != nil || st.PrefetchCancel != nil
 	callID := st.CallChatID
@@ -1535,8 +1686,6 @@ func (m *Manager) Stop(ctx context.Context, chatID int64) error {
 	st := m.getOrCreateState(ctx, chatID)
 	st.opMu.Lock()
 	defer st.opMu.Unlock()
-
-	m.stopProgressLoop(st)
 
 	st.mu.Lock()
 	callID := st.CallChatID
@@ -1627,7 +1776,7 @@ func (m *Manager) ToggleAutoplay(ctx context.Context, chatID int64, explicit *bo
 
 // SetSpeed applies playback speed [0.5, 2.0] via ffmpeg atempo filter.
 func (m *Manager) SetSpeed(ctx context.Context, chatID int64, speed float64) error {
-	if speed < 0.5 || speed > 2.0 {
+	if !(speed >= 0.5 && speed <= 2.0) {
 		return errors.New("speed must be between 0.5 and 2.0")
 	}
 	st := m.getOrCreateState(ctx, chatID)
@@ -1807,42 +1956,55 @@ func (m *Manager) publishNowPlaying(st *ChatState, expectedGen uint64) {
 	}
 	st.mu.Unlock()
 
-	var thumbFileID string
-	if msg.RichMessage != nil {
-		msg.RichMessage.Walk(func(b gotgbot.RichBlock) bool {
-			if m.cfg.PlayerVideo != "" {
-				switch v := b.(type) {
-				case gotgbot.RichBlockVideo:
-					thumbFileID = keyboards.PlayerVideoFileID(v.Video.FileId, false)
-					return false
-				case gotgbot.RichBlockAnimation:
-					thumbFileID = keyboards.PlayerVideoFileID(v.Animation.FileId, true)
-					return false
-				}
-				return true
-			}
-			if p, ok := b.(gotgbot.RichBlockPhoto); ok && len(p.Photo) > 0 {
-				thumbFileID = p.Photo[len(p.Photo)-1].FileId
-				return false
-			}
-			return true
-		}, nil)
-	}
-	if thumbFileID == "" && thumb != "" && m.cfg.PlayerVideo == "" {
-		if cached, ok := keyboards.CachedFileID(thumb); ok {
-			thumbFileID = cached
-		}
-	}
+	thumbFileID := extractPanelMediaFileID(m.cfg, msg, thumb)
 
 	st.mu.Lock()
 	st.PanelChatID = msg.Chat.Id
 	st.PanelMessageID = msg.MessageId
 	st.PanelThumbID = thumbFileID
 	st.PanelThumbRef = thumb
-	st.LastRenderKey = ""
+	st.LastRenderKey = panelRenderKey(panelState)
 	st.ColorPhase = 0
 	st.RateLimitUntil = time.Time{}
 	st.mu.Unlock()
+}
+
+func extractPanelMediaFileID(cfg *config.Config, msg *gotgbot.Message, thumbRef string) string {
+	if cfg != nil && cfg.PlayerVideo != "" {
+		if vids := keyboards.ExtractVideoFileIDs(msg); len(vids) > 0 {
+			return vids[0]
+		}
+		return ""
+	}
+	if photos := keyboards.ExtractPhotoFileIDs(msg); len(photos) > 0 {
+		return photos[0]
+	}
+	if thumbRef != "" {
+		if cached, ok := keyboards.CachedFileID(thumbRef); ok {
+			return cached
+		}
+	}
+	return ""
+}
+
+func panelRenderKey(panelState keyboards.PlayerPanelState) string {
+	totalSec := 0
+	trackID := ""
+	if panelState.Track != nil {
+		totalSec = panelState.Track.DurationSec
+		trackID = panelState.Track.ID
+	}
+	return fmt.Sprintf(
+		"%s|%v|%v|%s|%.2f|%d|%d|%s",
+		trackID,
+		panelState.Paused,
+		panelState.Autoplay,
+		panelState.LoopMode,
+		panelState.Speed,
+		panelState.QueueLen,
+		panelState.ColorPhase,
+		keyboards.ProgressBar(panelState.ElapsedSec, totalSec),
+	)
 }
 
 func (m *Manager) refreshPanel(st *ChatState) {
@@ -1866,24 +2028,9 @@ func (m *Manager) refreshPanel(st *ChatState) {
 		thumbRef = st.Current.Track.Thumbnail
 	}
 	panelState := m.buildPanelStateLocked(st, false)
-	totalSec := 0
-	trackID := ""
-	if panelState.Track != nil {
-		totalSec = panelState.Track.DurationSec
-		trackID = panelState.Track.ID
-	}
-	renderKey := fmt.Sprintf(
-		"%s|%v|%v|%s|%.2f|%d|%d|%s",
-		trackID,
-		panelState.Paused,
-		panelState.Autoplay,
-		panelState.LoopMode,
-		panelState.Speed,
-		panelState.QueueLen,
-		panelState.ColorPhase,
-		keyboards.ProgressBar(panelState.ElapsedSec, totalSec),
-	)
-	if thumbID != "" && renderKey == st.LastRenderKey {
+	renderKey := panelRenderKey(panelState)
+	canSkipNoMedia := thumbID != "" || (thumbRef == "" && (m.cfg == nil || m.cfg.PlayerVideo == ""))
+	if canSkipNoMedia && renderKey == st.LastRenderKey {
 		st.mu.Unlock()
 		return
 	}
@@ -1891,6 +2038,10 @@ func (m *Manager) refreshPanel(st *ChatState) {
 	st.mu.Unlock()
 
 	markup := keyboards.NowPlayingMarkup(m.cfg, panelState)
+	targetMsg := &gotgbot.Message{
+		MessageId: msgID,
+		Chat:      gotgbot.Chat{Id: chatID},
+	}
 
 	var (
 		rm      gotgbot.InputRichMessage
@@ -1904,83 +2055,36 @@ func (m *Manager) refreshPanel(st *ChatState) {
 	}
 	defer cleanup()
 
-	targetMsg := &gotgbot.Message{
-		MessageId: msgID,
-		Chat:      gotgbot.Chat{Id: chatID},
-	}
-	if err := keyboards.EditRich(m.bot, targetMsg, rm, markup, refs...); err != nil {
-		if waitSec := keyboards.RetryAfterSeconds(err); waitSec > 0 {
+	edited, editErr := keyboards.EditRichResult(m.bot, targetMsg, rm, markup, refs...)
+	if editErr != nil {
+		if waitSec := keyboards.RetryAfterSeconds(editErr); waitSec > 0 {
 			st.mu.Lock()
 			st.RateLimitUntil = time.Now().Add(time.Duration(waitSec+1) * time.Second)
 			st.LastRenderKey = ""
 			st.mu.Unlock()
-		} else if keyboards.IsEditSupersededError(err) {
+		} else if keyboards.IsEditSupersededError(editErr) {
 			st.mu.Lock()
 			st.LastRenderKey = ""
 			st.mu.Unlock()
 			return
-		} else if keyboards.IsMessageGoneError(err) {
+		} else if keyboards.IsMessageGoneError(editErr) {
 			st.mu.Lock()
 			if st.PanelMessageID == msgID {
 				st.PanelMessageID = 0
 			}
 			st.mu.Unlock()
-			m.stopProgressLoop(st)
 		}
-		m.logger.Debug("refresh panel skipped", "chat_id", chatID, "error", err)
+		m.logger.Debug("refresh panel skipped", "chat_id", chatID, "error", editErr)
 		return
 	}
 	if thumbID == "" {
-		for _, r := range refs {
-			if cached, ok := keyboards.CachedFileID(r); ok {
-				st.mu.Lock()
-				if st.PanelMessageID == msgID && st.PanelThumbID == "" {
-					st.PanelThumbID = cached
-				}
-				st.mu.Unlock()
-				break
+		if extracted := extractPanelMediaFileID(m.cfg, edited, thumbRef); extracted != "" {
+			st.mu.Lock()
+			if st.PanelMessageID == msgID && st.PanelThumbID == "" {
+				st.PanelThumbID = extracted
 			}
+			st.mu.Unlock()
 		}
-	}
-}
-
-func (m *Manager) startProgressLoop(st *ChatState) {
-	ctx, cancel := context.WithCancel(m.rootCtx)
-	st.mu.Lock()
-	st.ProgressCancel = cancel
-	st.mu.Unlock()
-
-	go func() {
-		ticker := time.NewTicker(15 * time.Second)
-		defer ticker.Stop()
-
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				st.mu.Lock()
-				playing := st.IsPlaying && !st.IsPaused && st.Current != nil && st.PanelMessageID != 0
-				if playing {
-					st.ColorPhase = (st.ColorPhase + 1) % 3
-				}
-				st.mu.Unlock()
-				if !playing {
-					continue
-				}
-				m.refreshPanel(st)
-			}
-		}
-	}()
-}
-
-func (m *Manager) stopProgressLoop(st *ChatState) {
-	st.mu.Lock()
-	cancel := st.ProgressCancel
-	st.ProgressCancel = nil
-	st.mu.Unlock()
-	if cancel != nil {
-		cancel()
 	}
 }
 
@@ -1997,7 +2101,6 @@ func (m *Manager) Shutdown() {
 		st.mu.Lock()
 		cancelPrefetchLocked(st)
 		st.mu.Unlock()
-		m.stopProgressLoop(st)
 	}
 	m.voice.Close()
 }

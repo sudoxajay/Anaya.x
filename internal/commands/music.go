@@ -20,35 +20,35 @@ import (
 
 // Play handles /play <query or url>.
 func (d *Deps) Play(b *gotgbot.Bot, ctx *ext.Context) error {
-	return d.handlePlay(b, ctx, false, false, false)
+	return d.handlePlay(b, ctx, false, false, false, "/play")
 }
 
 // PlayForce handles /playforce <query or url>, interrupting current playback immediately without clearing the queue.
 func (d *Deps) PlayForce(b *gotgbot.Bot, ctx *ext.Context) error {
-	return d.handlePlay(b, ctx, false, false, true)
+	return d.handlePlay(b, ctx, false, false, true, "/playforce")
 }
 
 // VPlay handles /vplay <query or url> (audio + video in VC).
 func (d *Deps) VPlay(b *gotgbot.Bot, ctx *ext.Context) error {
-	return d.handlePlay(b, ctx, true, false, false)
+	return d.handlePlay(b, ctx, true, false, false, "/vplay")
 }
 
 // VPlayForce handles /vplayforce <query or url>, interrupting current playback to stream video immediately.
 func (d *Deps) VPlayForce(b *gotgbot.Bot, ctx *ext.Context) error {
-	return d.handlePlay(b, ctx, true, false, true)
+	return d.handlePlay(b, ctx, true, false, true, "/vplayforce")
 }
 
 // CPlay handles /cplay <query or url> (plays in linked channel VC).
 func (d *Deps) CPlay(b *gotgbot.Bot, ctx *ext.Context) error {
-	return d.handlePlay(b, ctx, false, true, false)
+	return d.handlePlay(b, ctx, false, true, false, "/cplay")
 }
 
 // CPlayForce handles /cplayforce <query or url>, interrupting linked channel VC playback immediately.
 func (d *Deps) CPlayForce(b *gotgbot.Bot, ctx *ext.Context) error {
-	return d.handlePlay(b, ctx, false, true, true)
+	return d.handlePlay(b, ctx, false, true, true, "/cplayforce")
 }
 
-func (d *Deps) handlePlay(b *gotgbot.Bot, ctx *ext.Context, isVideo, useChannel, forcePlay bool) error {
+func (d *Deps) handlePlay(b *gotgbot.Bot, ctx *ext.Context, isVideo, useChannel, forcePlay bool, cmdName string) error {
 	bgCtx := context.Background()
 	if !d.enforce(bgCtx, b, ctx) {
 		return ext.EndGroups
@@ -82,11 +82,13 @@ func (d *Deps) handlePlay(b *gotgbot.Bot, ctx *ext.Context, isVideo, useChannel,
 		query = strings.TrimSpace(msg.ReplyToMessage.Text)
 	}
 	if query == "" {
-		cmdName := "/play"
-		if forcePlay {
-			cmdName = "/playforce"
+		if cmdName == "" {
+			cmdName = "/play"
+			if forcePlay {
+				cmdName = "/playforce"
+			}
 		}
-		_, _ = d.replyActionQuote(b, msg, "🎵 <b>Usage:</b> <code>"+cmdName+" &lt;song name or YouTube/Spotify/Reel link&gt;</code>")
+		_, _ = d.replyActionQuote(b, msg, keyboards.IconHTML(d.Cfg, "music")+" <b>Usage:</b> <code>"+cmdName+" &lt;song name or YouTube link&gt;</code>")
 		return ext.EndGroups
 	}
 
@@ -101,10 +103,12 @@ func (d *Deps) handlePlay(b *gotgbot.Bot, ctx *ext.Context, isVideo, useChannel,
 		}
 	}()
 
-	statusMsg, err := d.replyRichQuote(b, msg, "🔎 <i>Searching music...</i>")
-	if err != nil {
-		return err
-	}
+	// Send "Searching music..." asynchronously so track resolution starts immediately at t=0.
+	statusCh := make(chan *gotgbot.Message, 1)
+	go func() {
+		sm, _ := d.replyRichQuote(b, msg, keyboards.IconHTML(d.Cfg, "search")+" <i>Searching music...</i>")
+		statusCh <- sm
+	}()
 
 	resolveTimeout := d.Cfg.HTTPTimeout
 	if resolveTimeout <= 0 || resolveTimeout > 25*time.Second {
@@ -113,10 +117,25 @@ func (d *Deps) handlePlay(b *gotgbot.Bot, ctx *ext.Context, isVideo, useChannel,
 	resolveCtx, cancel := context.WithTimeout(bgCtx, resolveTimeout)
 	defer cancel()
 
-	tracks, err := d.Music.ResolveQuery(resolveCtx, query, isVideo)
+	var (
+		tracks []music.Track
+		err    error
+	)
+	if isVideo && d.Cfg.AnayaAPIBase != "" && d.Cfg.AnayaAPIKey != "" && !strings.HasPrefix(strings.ToLower(query), "http://") && !strings.HasPrefix(strings.ToLower(query), "https://") && music.ExtractYouTubeID(query) == "" {
+		if vt, vErr := d.Music.SearchVideos(resolveCtx, query, 5); vErr == nil && len(vt) > 0 {
+			tracks = vt
+		}
+	}
+	if len(tracks) == 0 {
+		tracks, err = d.Music.ResolveQuery(resolveCtx, query, isVideo)
+	}
 	resolvedIn := time.Since(playStart)
 	if err != nil || len(tracks) == 0 {
-		d.reportTrackLookupFailure(b, statusMsg, true, "track resolution", query, err)
+		if statusMsg := <-statusCh; statusMsg != nil {
+			d.reportTrackLookupFailure(b, statusMsg, true, "track resolution", query, err)
+		} else {
+			d.reportTrackLookupFailure(b, msg, false, "track resolution", query, err)
+		}
 		return ext.EndGroups
 	}
 
@@ -145,16 +164,29 @@ func (d *Deps) handlePlay(b *gotgbot.Bot, ctx *ext.Context, isVideo, useChannel,
 		started, qPos, first, playErr = d.Player.EnqueueAndPlay(playCtx, chat.Id, useChannel, user.Id, user.FirstName, enqueueList, isVideo)
 	}
 	if playErr != nil {
+		statusMsg := <-statusCh
 		if errors.Is(playErr, player.ErrMissingInvitePerm) {
-			mk := keyboards.DefaultActionMarkup()
-			_ = keyboards.EditRich(b, statusMsg, keyboards.RichQuoteWithButtons(keyboards.EscapeHTML(playErr.Error()), mk), mk)
+			mk := keyboards.DefaultActionMarkupFor(d.Cfg)
+			if statusMsg != nil {
+				_ = keyboards.EditRich(b, statusMsg, keyboards.RichQuoteWithButtons(keyboards.EscapeHTML(playErr.Error()), mk), mk)
+			} else {
+				_, _ = d.replyRichStatic(b, msg, keyboards.RichQuoteWithButtons(keyboards.EscapeHTML(playErr.Error()), mk), nil, &mk)
+			}
 			return ext.EndGroups
 		}
 		if errors.Is(playErr, player.ErrTrackNotFound) {
-			_ = d.editTrackNotFoundQuote(b, statusMsg)
+			if statusMsg != nil {
+				_ = d.editTrackNotFoundQuote(b, statusMsg)
+			} else {
+				_, _ = d.replyTrackNotFoundQuote(b, msg)
+			}
 			return ext.EndGroups
 		}
-		_ = d.editRichCard(b, statusMsg, "❌ Playback Error", "<blockquote><p><code>"+keyboards.EscapeHTML(keyboards.SanitizeUserError(playErr))+"</code></p></blockquote>", d.Cfg.BotName())
+		if statusMsg != nil {
+			_ = d.editRichCardIcon(b, statusMsg, "error", "Playback Error", "<blockquote><p><code>"+keyboards.EscapeHTML(keyboards.SanitizeUserError(playErr))+"</code></p></blockquote>", d.Cfg.BotName())
+		} else {
+			_, _ = d.replyRichCardIcon(b, msg, "error", "Playback Error", "<blockquote><p><code>"+keyboards.EscapeHTML(keyboards.SanitizeUserError(playErr))+"</code></p></blockquote>", d.Cfg.BotName())
+		}
 		return ext.EndGroups
 	}
 
@@ -163,32 +195,25 @@ func (d *Deps) handlePlay(b *gotgbot.Bot, ctx *ext.Context, isVideo, useChannel,
 		d.Logger.Info("slow /play", "chat_id", chat.Id, "resolve_ms", resolvedIn.Milliseconds(), "total_ms", elapsed.Milliseconds(), "started", started)
 	}
 	if started {
-		_, _ = statusMsg.Delete(b, nil)
+		go func() {
+			if statusMsg := <-statusCh; statusMsg != nil {
+				_, _ = statusMsg.Delete(b, nil)
+			}
+		}()
 		return ext.EndGroups
 	}
 
-	rows := [][]string{
-		{"🎵 Track", keyboards.EscapeHTML(first.Title)},
-		{"⏱ Duration", keyboards.EscapeHTML(first.DurationText)},
-		{"🙋 Requested", keyboards.MentionHTML(user.Id, user.FirstName)},
+	statusMsg := <-statusCh
+	queueRM, queueMK := keyboards.QueueAddedRichMessage(d.Cfg, first, qPos, len(enqueueList)-1, user.Id, user.FirstName)
+	// Send fresh rich_message (deleting statusMsg) instead of editing statusMsg so
+	// Telegram keeps custom <tg-emoji> tags intact inside groups/supergroups.
+	if _, sendErr := d.replyRichStatic(b, msg, queueRM, nil, &queueMK); sendErr == nil {
+		if statusMsg != nil {
+			_, _ = statusMsg.Delete(b, nil)
+		}
+	} else if statusMsg != nil {
+		_ = keyboards.EditRich(b, statusMsg, queueRM, queueMK)
 	}
-	if len(enqueueList) > 1 {
-		rows = append(rows, []string{"📀 Playlist", fmt.Sprintf("+%d tracks queued", len(enqueueList)-1)})
-	}
-	table := keyboards.RichCompactTableHTML([]string{"Field", "Details"}, rows, "")
-	queueMK := gotgbot.InlineKeyboardMarkup{
-		InlineKeyboard: [][]gotgbot.InlineKeyboardButton{
-			{
-				keyboards.CallbackButton("View Queue", "cmd:queue:view", keyboards.StylePrimary),
-				keyboards.CallbackButton("Skip Now", "player:skip", keyboards.StyleSuccess),
-			},
-			{
-				keyboards.CallbackButton("Commands", "help:page:2", keyboards.StylePrimary),
-				keyboards.CallbackButton("Close", "player:close", keyboards.StyleDanger),
-			},
-		},
-	}
-	_ = d.editRichCard(b, statusMsg, fmt.Sprintf("➕ Added to Queue (#%d)", qPos), table, d.Cfg.BotName(), queueMK)
 	return ext.EndGroups
 }
 
@@ -199,10 +224,10 @@ func (d *Deps) Pause(b *gotgbot.Bot, ctx *ext.Context) error {
 		return ext.EndGroups
 	}
 	if err := d.Player.Pause(bgCtx, ctx.EffectiveChat.Id); err != nil {
-		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, "❌ "+keyboards.EscapeHTML(err.Error()))
+		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, keyboards.IconHTML(d.Cfg, "error")+" "+keyboards.EscapeHTML(err.Error()))
 		return ext.EndGroups
 	}
-	_, _ = d.replyPlaybackQuote(b, ctx.EffectiveMessage, fmt.Sprintf("⏸ <b>Stream paused</b> by %s.", keyboards.MentionHTML(ctx.EffectiveUser.Id, ctx.EffectiveUser.FirstName)))
+	_, _ = d.replyPlaybackQuote(b, ctx.EffectiveMessage, fmt.Sprintf("%s <b>Stream paused</b> by %s.", keyboards.IconHTML(d.Cfg, "pause"), keyboards.MentionHTML(ctx.EffectiveUser.Id, ctx.EffectiveUser.FirstName)))
 	return ext.EndGroups
 }
 
@@ -213,10 +238,10 @@ func (d *Deps) Resume(b *gotgbot.Bot, ctx *ext.Context) error {
 		return ext.EndGroups
 	}
 	if err := d.Player.Resume(bgCtx, ctx.EffectiveChat.Id); err != nil {
-		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, "❌ "+keyboards.EscapeHTML(err.Error()))
+		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, keyboards.IconHTML(d.Cfg, "error")+" "+keyboards.EscapeHTML(err.Error()))
 		return ext.EndGroups
 	}
-	_, _ = d.replyPlaybackQuote(b, ctx.EffectiveMessage, fmt.Sprintf("▶ <b>Stream resumed</b> by %s.", keyboards.MentionHTML(ctx.EffectiveUser.Id, ctx.EffectiveUser.FirstName)))
+	_, _ = d.replyPlaybackQuote(b, ctx.EffectiveMessage, fmt.Sprintf("%s <b>Stream resumed</b> by %s.", keyboards.IconHTML(d.Cfg, "play"), keyboards.MentionHTML(ctx.EffectiveUser.Id, ctx.EffectiveUser.FirstName)))
 	return ext.EndGroups
 }
 
@@ -228,18 +253,18 @@ func (d *Deps) Stop(b *gotgbot.Bot, ctx *ext.Context) error {
 	}
 	cur, q, _, _, _, _, _ := d.Player.Snapshot(bgCtx, ctx.EffectiveChat.Id)
 	if cur == nil && len(q) == 0 {
-		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, keyboards.VCInactiveHTML)
+		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, keyboards.VCInactiveQuoteHTML(d.Cfg))
 		return ext.EndGroups
 	}
 	if err := d.Player.Stop(bgCtx, ctx.EffectiveChat.Id); err != nil {
 		if voice.IsGroupCallEndedError(err) {
-			_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, keyboards.VCAlreadyEndedHTML)
+			_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, keyboards.VCAlreadyEndedQuoteHTML(d.Cfg))
 			return ext.EndGroups
 		}
-		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, "❌ "+keyboards.EscapeHTML(keyboards.SanitizeUserError(err)))
+		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, keyboards.IconHTML(d.Cfg, "error")+" "+keyboards.EscapeHTML(keyboards.SanitizeUserError(err)))
 		return ext.EndGroups
 	}
-	_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, fmt.Sprintf("⏹ 𝐏𝐋𝐀𝐘𝐁𝐀𝐂𝐊 𝐒𝐓𝐎𝐏𝐏𝐄𝐃<br/><br/>Queue cleared &amp; disconnected from VC by %s. ✨", keyboards.MentionHTML(ctx.EffectiveUser.Id, ctx.EffectiveUser.FirstName)))
+	_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, fmt.Sprintf("%s 𝐏𝐋𝐀𝐘𝐁𝐀𝐂𝐊 𝐒𝐓𝐎𝐏𝐏𝐄𝐃<br/><br/>Queue cleared &amp; disconnected from VC by %s. %s", keyboards.IconHTML(d.Cfg, "stop"), keyboards.MentionHTML(ctx.EffectiveUser.Id, ctx.EffectiveUser.FirstName), keyboards.IconHTML(d.Cfg, "brand")))
 	return ext.EndGroups
 }
 
@@ -274,41 +299,20 @@ func (d *Deps) skipWith(b *gotgbot.Bot, ctx *ext.Context, fn func(context.Contex
 			_, _ = d.replyTrackNotFoundQuote(b, ctx.EffectiveMessage)
 			return ext.EndGroups
 		}
-		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, "❌ "+keyboards.EscapeHTML(keyboards.SanitizeUserError(err)))
+		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, keyboards.IconHTML(d.Cfg, "error")+" "+keyboards.EscapeHTML(keyboards.SanitizeUserError(err)))
 		return ext.EndGroups
 	}
 	if next == nil {
-		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, "⏭ <b>Queue finished. Left Voice Chat.</b>")
+		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, keyboards.IconHTML(d.Cfg, "skip")+" <b>Queue finished. Left Voice Chat.</b>")
 		return ext.EndGroups
 	}
-	_, _ = d.replyPlaybackQuote(b, ctx.EffectiveMessage, fmt.Sprintf("⏭ <b>Skipped to:</b> %s", keyboards.EscapeHTML(next.Title)))
+	_, _ = d.replyPlaybackQuote(b, ctx.EffectiveMessage, fmt.Sprintf("%s <b>Skipped to:</b> %s", keyboards.IconHTML(d.Cfg, "skip"), keyboards.EscapeHTML(next.Title)))
 	return ext.EndGroups
 }
 
-// Queue displays the currently playing song and pending queue as a Rich Message Table.
+// Queue adds a requested song to the queue (/queue <query or url>) instead of showing the queue list.
 func (d *Deps) Queue(b *gotgbot.Bot, ctx *ext.Context) error {
-	bgCtx := context.Background()
-	if !d.enforce(bgCtx, b, ctx) {
-		return ext.EndGroups
-	}
-
-	cur, q, paused, loop, autoplay, speed, elapsed := d.Player.Snapshot(bgCtx, ctx.EffectiveChat.Id)
-	var curTrack *music.Track
-	if cur != nil {
-		curTrack = cur.Track
-	}
-	views := make([]keyboards.QueueItemView, 0, len(q))
-	for _, item := range q {
-		if item != nil && item.Track != nil {
-			views = append(views, keyboards.QueueItemView{
-				Title:        item.Track.Title,
-				DurationText: item.Track.DurationText,
-			})
-		}
-	}
-	rm, mk := keyboards.QueueRichMessage(d.Cfg, curTrack, views, paused, loop, autoplay, speed, elapsed)
-	_, _ = d.replyRich(b, ctx.EffectiveMessage, rm, nil, &mk)
-	return ext.EndGroups
+	return d.handlePlay(b, ctx, false, false, false, "/queue")
 }
 
 // ClearQueue empties the upcoming queue while keeping the active song playing.
@@ -318,7 +322,7 @@ func (d *Deps) ClearQueue(b *gotgbot.Bot, ctx *ext.Context) error {
 		return ext.EndGroups
 	}
 	n := d.Player.ClearQueue(bgCtx, ctx.EffectiveChat.Id)
-	_, _ = d.replyPlaybackQuote(b, ctx.EffectiveMessage, fmt.Sprintf("🧹 Cleared <b>%d</b> queued tracks.", n))
+	_, _ = d.replyPlaybackQuote(b, ctx.EffectiveMessage, fmt.Sprintf("%s Cleared <b>%d</b> queued tracks.", keyboards.IconHTML(d.Cfg, "broom"), n))
 	return ext.EndGroups
 }
 
@@ -330,10 +334,10 @@ func (d *Deps) Shuffle(b *gotgbot.Bot, ctx *ext.Context) error {
 	}
 	count, err := d.Player.Shuffle(bgCtx, ctx.EffectiveChat.Id)
 	if err != nil {
-		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, "❌ "+keyboards.EscapeHTML(err.Error()))
+		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, keyboards.IconHTML(d.Cfg, "error")+" "+keyboards.EscapeHTML(err.Error()))
 		return ext.EndGroups
 	}
-	_, _ = d.replyPlaybackQuote(b, ctx.EffectiveMessage, fmt.Sprintf("🔀 Shuffled <b>%d</b> queued tracks.", count))
+	_, _ = d.replyPlaybackQuote(b, ctx.EffectiveMessage, fmt.Sprintf("%s Shuffled <b>%d</b> queued tracks.", keyboards.IconHTML(d.Cfg, "shuffle"), count))
 	return ext.EndGroups
 }
 
@@ -359,14 +363,14 @@ func (d *Deps) handleSeek(b *gotgbot.Bot, ctx *ext.Context, sign int) error {
 		return ext.EndGroups
 	}
 	if err := d.Player.Seek(bgCtx, ctx.EffectiveChat.Id, sign*secs); err != nil {
-		_, _ = d.replyRichCard(b, ctx.EffectiveMessage, "❌ Seek Failed", "<blockquote><p><code>"+keyboards.EscapeHTML(err.Error())+"</code></p></blockquote>", d.Cfg.BotName())
+		_, _ = d.replyRichCardIcon(b, ctx.EffectiveMessage, "error", "Seek Failed", "<blockquote><p><code>"+keyboards.EscapeHTML(err.Error())+"</code></p></blockquote>", d.Cfg.BotName())
 		return ext.EndGroups
 	}
 	dir := "forward"
 	if sign < 0 {
 		dir = "backward"
 	}
-	_, _ = d.replyPlaybackQuote(b, ctx.EffectiveMessage, fmt.Sprintf("⏩ Seeked <b>%d seconds</b> %s.", secs, dir))
+	_, _ = d.replyPlaybackQuote(b, ctx.EffectiveMessage, fmt.Sprintf("%s Seeked <b>%d seconds</b> %s.", keyboards.IconHTML(d.Cfg, "seek"), secs, dir))
 	return ext.EndGroups
 }
 
@@ -401,10 +405,10 @@ func (d *Deps) Loop(b *gotgbot.Bot, ctx *ext.Context) error {
 	}
 
 	if err := d.Player.SetLoop(bgCtx, ctx.EffectiveChat.Id, mode); err != nil {
-		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, "❌ "+keyboards.EscapeHTML(err.Error()))
+		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, keyboards.IconHTML(d.Cfg, "error")+" "+keyboards.EscapeHTML(err.Error()))
 		return ext.EndGroups
 	}
-	_, _ = d.replyPlaybackQuote(b, ctx.EffectiveMessage, fmt.Sprintf("🔁 Loop mode set to <b>%s</b>.", strings.ToUpper(string(mode))))
+	_, _ = d.replyPlaybackQuote(b, ctx.EffectiveMessage, fmt.Sprintf("%s Loop mode set to <b>%s</b>.", keyboards.IconHTML(d.Cfg, "loop"), strings.ToUpper(string(mode))))
 	return ext.EndGroups
 }
 
@@ -426,14 +430,14 @@ func (d *Deps) Autoplay(b *gotgbot.Bot, ctx *ext.Context) error {
 
 	enabled, err := d.Player.ToggleAutoplay(bgCtx, ctx.EffectiveChat.Id, explicit)
 	if err != nil {
-		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, "❌ "+keyboards.EscapeHTML(err.Error()))
+		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, keyboards.IconHTML(d.Cfg, "error")+" "+keyboards.EscapeHTML(err.Error()))
 		return ext.EndGroups
 	}
 	state := "OFF"
 	if enabled {
 		state = "ON"
 	}
-	_, _ = d.replyPlaybackQuote(b, ctx.EffectiveMessage, fmt.Sprintf("🔁 Autoplay is now <b>%s</b>.", state))
+	_, _ = d.replyPlaybackQuote(b, ctx.EffectiveMessage, fmt.Sprintf("%s Autoplay is now <b>%s</b>.", keyboards.IconHTML(d.Cfg, "loop"), state))
 	return ext.EndGroups
 }
 
@@ -445,15 +449,15 @@ func (d *Deps) Speed(b *gotgbot.Bot, ctx *ext.Context) error {
 	}
 	arg := strings.TrimSpace(d.extractArgs(ctx))
 	val, err := strconv.ParseFloat(arg, 64)
-	if err != nil || val < 0.5 || val > 2.0 {
+	if err != nil || !(val >= 0.5 && val <= 2.0) {
 		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, "Usage: <code>/speed &lt;0.5 - 2.0&gt;</code> (e.g. <code>/speed 1.25</code>)")
 		return ext.EndGroups
 	}
 	if err := d.Player.SetSpeed(bgCtx, ctx.EffectiveChat.Id, val); err != nil {
-		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, "❌ "+keyboards.EscapeHTML(err.Error()))
+		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, keyboards.IconHTML(d.Cfg, "error")+" "+keyboards.EscapeHTML(err.Error()))
 		return ext.EndGroups
 	}
-	_, _ = d.replyPlaybackQuote(b, ctx.EffectiveMessage, fmt.Sprintf("⚡ Playback speed set to <b>%.2fx</b>.", val))
+	_, _ = d.replyPlaybackQuote(b, ctx.EffectiveMessage, fmt.Sprintf("%s Playback speed set to <b>%.2fx</b>.", keyboards.IconHTML(d.Cfg, "bolt"), val))
 	return ext.EndGroups
 }
 
@@ -468,7 +472,7 @@ func (d *Deps) Song(b *gotgbot.Bot, ctx *ext.Context) error {
 		query = strings.TrimSpace(ctx.EffectiveMessage.ReplyToMessage.Text)
 	}
 	if query == "" {
-		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, "🎧 <b>Usage:</b> <code>/song &lt;song name or link&gt;</code>")
+		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, keyboards.IconHTML(d.Cfg, "headphones")+" <b>Usage:</b> <code>/song &lt;song name or link&gt;</code>")
 		return ext.EndGroups
 	}
 	return d.downloadAndSendSong(bgCtx, b, ctx.EffectiveMessage, query)
@@ -488,7 +492,7 @@ func (d *Deps) DirectSongMessage(b *gotgbot.Bot, ctx *ext.Context) error {
 }
 
 func (d *Deps) downloadAndSendSong(ctx context.Context, b *gotgbot.Bot, msg *gotgbot.Message, query string) error {
-	status, err := d.replyRichQuote(b, msg, "🔎 <i>Searching &amp; downloading audio...</i>")
+	status, err := d.replyRichQuote(b, msg, keyboards.IconHTML(d.Cfg, "search")+" <i>Searching &amp; downloading audio...</i>")
 	if err != nil {
 		return err
 	}
@@ -506,7 +510,7 @@ func (d *Deps) downloadAndSendSong(ctx context.Context, b *gotgbot.Bot, msg *got
 			_ = d.editTrackNotFoundQuote(b, status)
 			return ext.EndGroups
 		}
-		_ = d.editRichCard(b, status, "❌ Download Failed", "<blockquote><p><code>"+keyboards.EscapeHTML(keyboards.SanitizeUserError(err))+"</code></p></blockquote>", d.Cfg.BotName())
+		_ = d.editRichCardIcon(b, status, "error", "Download Failed", "<blockquote><p><code>"+keyboards.EscapeHTML(keyboards.SanitizeUserError(err))+"</code></p></blockquote>", d.Cfg.BotName())
 		return ext.EndGroups
 	}
 	_, _ = status.Delete(b, nil)
@@ -526,7 +530,7 @@ func (d *Deps) Lyrics(b *gotgbot.Bot, ctx *ext.Context) error {
 		}
 	}
 	if query == "" {
-		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, "📝 <b>Usage:</b> <code>/lyrics &lt;song name&gt;</code>")
+		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, keyboards.IconHTML(d.Cfg, "lyrics")+" <b>Usage:</b> <code>/lyrics &lt;song name&gt;</code>")
 		return ext.EndGroups
 	}
 
@@ -540,11 +544,11 @@ func (d *Deps) Lyrics(b *gotgbot.Bot, ctx *ext.Context) error {
 	}
 	res, err := d.Music.Lyrics(lCtx, query, title, artist)
 	if err != nil {
-		_, _ = d.replyRichCard(b, ctx.EffectiveMessage, "❌ Lyrics Unavailable", "<blockquote><p><code>"+keyboards.EscapeHTML(keyboards.SanitizeUserError(err))+"</code></p></blockquote>", d.Cfg.BotName())
+		_, _ = d.replyRichCardIcon(b, ctx.EffectiveMessage, "error", "Lyrics Unavailable", "<blockquote><p><code>"+keyboards.EscapeHTML(keyboards.SanitizeUserError(err))+"</code></p></blockquote>", d.Cfg.BotName())
 		return ext.EndGroups
 	}
 
-	rm, mk := keyboards.LyricsRichCard(d.Cfg.BotName(), res.Title, res.Artist, res.Lyrics)
+	rm, mk := keyboards.LyricsRichCardFor(d.Cfg, d.Cfg.BotName(), res.Title, res.Artist, res.Lyrics)
 	_, _ = d.replyRich(b, ctx.EffectiveMessage, rm, nil, &mk)
 	return ext.EndGroups
 }
@@ -557,7 +561,7 @@ func (d *Deps) Search(b *gotgbot.Bot, ctx *ext.Context) error {
 	}
 	query := d.extractArgs(ctx)
 	if query == "" {
-		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, "🔍 <b>Usage:</b> <code>/search &lt;song name&gt;</code>")
+		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, keyboards.IconHTML(d.Cfg, "search")+" <b>Usage:</b> <code>/search &lt;song name&gt;</code>")
 		return ext.EndGroups
 	}
 
@@ -583,7 +587,7 @@ func (d *Deps) Thumb(b *gotgbot.Bot, ctx *ext.Context) error {
 	}
 	query := d.extractArgs(ctx)
 	if query == "" {
-		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, "🖼 <b>Usage:</b> <code>/thumb &lt;song or YouTube link&gt;</code>")
+		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, keyboards.IconHTML(d.Cfg, "art")+" <b>Usage:</b> <code>/thumb &lt;song or YouTube link&gt;</code>")
 		return ext.EndGroups
 	}
 
@@ -591,7 +595,7 @@ func (d *Deps) Thumb(b *gotgbot.Bot, ctx *ext.Context) error {
 	defer cancel()
 	tracks, err := d.Music.ResolveQuery(rCtx, query, false)
 	if err != nil || len(tracks) == 0 {
-		_, _ = d.replyTrackNotFoundQuote(b, ctx.EffectiveMessage)
+		d.reportTrackLookupFailure(b, ctx.EffectiveMessage, false, "thumb resolve", query, err)
 		return ext.EndGroups
 	}
 	tr := tracks[0]
@@ -611,16 +615,16 @@ func (d *Deps) Thumb(b *gotgbot.Bot, ctx *ext.Context) error {
 
 	var row1 []gotgbot.InlineKeyboardButton
 	if tr.ID != "" {
-		row1 = append(row1, keyboards.CallbackButton("Play Track", "song:pick:"+tr.ID, keyboards.StyleSuccess))
+		row1 = append(row1, keyboards.CallbackButtonWithIcon(d.Cfg, "btn_play", "Play Track", "song:pick:"+tr.ID, keyboards.StyleSuccess))
 	}
 	if tr.URL != "" {
-		row1 = append(row1, keyboards.URLButton("Open Link", tr.URL, keyboards.StylePrimary))
+		row1 = append(row1, keyboards.URLButtonWithIcon(d.Cfg, "btn_open", "Open Link", tr.URL, keyboards.StylePrimary))
 	}
 	var row2 []gotgbot.InlineKeyboardButton
 	if tr.URL != "" {
-		row2 = append(row2, keyboards.CopyButton("Copy Link", tr.URL, keyboards.StylePrimary))
+		row2 = append(row2, keyboards.CopyButtonWithIcon(d.Cfg, "btn_copy", "Copy Link", tr.URL, keyboards.StylePrimary))
 	}
-	row2 = append(row2, keyboards.CallbackButton("Close", "player:close", keyboards.StyleDanger))
+	row2 = append(row2, keyboards.CallbackButtonWithIcon(d.Cfg, "btn_close", "Close", "player:close", keyboards.StyleDanger))
 
 	var kbRows [][]gotgbot.InlineKeyboardButton
 	if len(row1) > 0 {
@@ -630,66 +634,14 @@ func (d *Deps) Thumb(b *gotgbot.Bot, ctx *ext.Context) error {
 	mk := gotgbot.InlineKeyboardMarkup{InlineKeyboard: kbRows}
 
 	htmlBody := fmt.Sprintf(
-		"<h3>🖼 %s</h3>\n<blockquote>\n%s<p>⏱ <b>Duration:</b> %s</p>\n</blockquote>\n<footer>%s</footer>\n%s",
-		keyboards.EscapeHTML(tr.Title),
+		"<h3>%s</h3>\n<blockquote>\n%s<p>%s <b>Duration:</b> %s</p>\n</blockquote>\n<footer>%s</footer>\n%s",
+		keyboards.FormatIconHeading(d.Cfg, "art", tr.Title),
 		imgTag,
+		keyboards.IconHTML(d.Cfg, "time"),
 		keyboards.EscapeHTML(tr.DurationText),
 		keyboards.EscapeHTML(d.Cfg.BotName()),
 		keyboards.RichButtonsFromMarkup(mk, ""),
 	)
 	_, _ = d.replyRich(b, ctx.EffectiveMessage, gotgbot.InputRichMessage{Html: htmlBody, Media: medias}, refs, &mk)
-	return ext.EndGroups
-}
-
-// Extract extracts media URLs from external platforms (/extract <url>).
-func (d *Deps) Extract(b *gotgbot.Bot, ctx *ext.Context) error {
-	bgCtx := context.Background()
-	if !d.enforce(bgCtx, b, ctx) {
-		return ext.EndGroups
-	}
-	target := strings.TrimSpace(d.extractArgs(ctx))
-	if target == "" {
-		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, "🔗 <b>Usage:</b> <code>/extract &lt;Instagram/TikTok/Spotify/SoundCloud URL&gt;</code>")
-		return ext.EndGroups
-	}
-
-	eCtx, cancel := context.WithTimeout(bgCtx, d.Cfg.HTTPTimeout)
-	defer cancel()
-	tracks, err := d.Music.ResolveQuery(eCtx, target, false)
-	if err != nil || len(tracks) == 0 {
-		errTxt := "extraction failed"
-		if err != nil {
-			errTxt = keyboards.SanitizeUserError(err)
-		}
-		_, _ = d.replyRichCard(b, ctx.EffectiveMessage, "❌ Extraction Failed", "<blockquote><p><code>"+keyboards.EscapeHTML(errTxt)+"</code></p></blockquote>", d.Cfg.BotName())
-		return ext.EndGroups
-	}
-	tr := tracks[0]
-
-	table := keyboards.RichCompactTableHTML(
-		[]string{"Field", "Value"},
-		[][]string{
-			{"🌐 Platform", "<code>" + keyboards.EscapeHTML(strings.ToUpper(tr.Platform)) + "</code>"},
-			{"🎵 Title", keyboards.EscapeHTML(tr.Title)},
-			{"⏱ Duration", "<code>" + keyboards.EscapeHTML(tr.DurationText) + "</code>"},
-		},
-		"",
-	)
-	var rows [][]gotgbot.InlineKeyboardButton
-	if tr.DirectURL != "" {
-		rows = append(rows, []gotgbot.InlineKeyboardButton{
-			keyboards.URLButton("Download Stream", tr.DirectURL, keyboards.StyleSuccess),
-		})
-	}
-	navRow := []gotgbot.InlineKeyboardButton{
-		keyboards.CallbackButton("Commands", "help:page:3", keyboards.StylePrimary),
-		keyboards.CallbackButton("Close", "player:close", keyboards.StyleDanger),
-	}
-	if tr.URL != "" {
-		navRow = append([]gotgbot.InlineKeyboardButton{keyboards.CopyButton("Copy URL", tr.URL, keyboards.StylePrimary)}, navRow...)
-	}
-	rows = append(rows, navRow)
-	mk := gotgbot.InlineKeyboardMarkup{InlineKeyboard: rows}
-	_, _ = d.replyRichCardMarkup(b, ctx.EffectiveMessage, "✨ Media Extracted", table, d.Cfg.BotName(), mk)
 	return ext.EndGroups
 }

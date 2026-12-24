@@ -115,3 +115,36 @@ func TestWordBoundaryVibePeerQueriesAndQualityScore(t *testing.T) {
 		t.Fatalf("expected official label song to vastly outscore spam clip")
 	}
 }
+
+func TestVibeQueriesAndRegionalGenresAreFocused(t *testing.T) {
+	for genre, title := range map[string]string{
+		"bhojpuri": "New Bhojpuri Hit | Khesari Lal Yadav",
+		"marathi":  "Zingaat Marathi Song | Ajay Atul",
+		"gujarati": "Khalasi Gujarati Song | Aditya Gadhvi",
+		"bengali":  "Amake Amar Moto Thakte Dao | Anupam Roy",
+	} {
+		p := ClassifyVibe(Track{Title: title})
+		if p.Genre != genre {
+			t.Fatalf("ClassifyVibe(%q) genre = %q, want %q", title, p.Genre, genre)
+		}
+		if len(VibeQueries(p)) == 0 {
+			t.Fatalf("expected VibeQueries for genre %q", genre)
+		}
+	}
+
+	// PeerArtistQueries must list one artist per query (never pair two artists together).
+	seed := Track{Title: "Kesariya - Arijit Singh", Artist: "T-Series"}
+	seedVibe := VibeProfile{Genre: "bollywood", Mood: "romantic", Version: "original"}
+	for _, q := range PeerArtistQueries(seed, seedVibe, nil) {
+		matches := 0
+		low := strings.ToLower(q)
+		for _, name := range peerArtistsByLane["bollywood:romantic"] {
+			if strings.Contains(low, strings.ToLower(name)) {
+				matches++
+			}
+		}
+		if matches != 1 {
+			t.Fatalf("expected exactly 1 peer artist per query, got %d in %q", matches, q)
+		}
+	}
+}

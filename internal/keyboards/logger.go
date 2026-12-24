@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/PaulSonOfLars/gotgbot/v2"
+
+	"anayamusic/internal/config"
 )
 
 const istTimeLayout = "02 Jan 2006 • 15:04"
@@ -46,11 +48,17 @@ type StartLogEvent struct {
 
 // GroupMembershipLogRichCard builds the logger group notification card for bot group add/remove events.
 func GroupMembershipLogRichCard(ev GroupMembershipLogEvent) (gotgbot.InputRichMessage, gotgbot.InlineKeyboardMarkup) {
-	header := "<b>🤖 ʙσᴛ ʀєᴍσᴠєᴅ ғʀσᴍ ɢʀσᴜᴘ</b>"
+	return GroupMembershipLogRichCardFor(nil, ev)
+}
+
+// GroupMembershipLogRichCardFor builds the logger group notification card using cfg's icon/emoji settings.
+func GroupMembershipLogRichCardFor(cfg *config.Config, ev GroupMembershipLogEvent) (gotgbot.InputRichMessage, gotgbot.InlineKeyboardMarkup) {
+	aiIcon := IconHTML(cfg, "ai")
+	header := fmt.Sprintf("<b>%s ʙσᴛ ʀєᴍσᴠєᴅ ғʀσᴍ ɢʀσᴜᴘ</b>", aiIcon)
 	actorLabel := "ʀєᴍσᴠєᴅ ʙʏ"
 	groupBtnStyle := StyleDanger
 	if ev.Added {
-		header = "<b>🤖 ʙσᴛ ᴧᴅᴅєᴅ ᴛσ ɢʀσᴜᴘ</b>"
+		header = fmt.Sprintf("<b>%s ʙσᴛ ᴧᴅᴅєᴅ ᴛσ ɢʀσᴜᴘ</b>", aiIcon)
 		actorLabel = "ᴧᴅᴅєᴅ ʙʏ"
 		groupBtnStyle = StyleSuccess
 	}
@@ -77,19 +85,19 @@ func GroupMembershipLogRichCard(ev GroupMembershipLogEvent) (gotgbot.InputRichMe
 	}, "<br/>")
 
 	row1 := []gotgbot.InlineKeyboardButton{
-		CopyButton("Copy Group ID", strconv.FormatInt(ev.Chat.Id, 10), groupBtnStyle),
+		CopyButtonWithIcon(cfg, "btn_copy", "Copy Group ID", strconv.FormatInt(ev.Chat.Id, 10), groupBtnStyle),
 	}
 	if actorID > 0 {
-		row1 = append(row1, CopyButton("Copy User ID", strconv.FormatInt(actorID, 10), StylePrimary))
+		row1 = append(row1, CopyButtonWithIcon(cfg, "btn_copy", "Copy User ID", strconv.FormatInt(actorID, 10), StylePrimary))
 	}
 	rows := [][]gotgbot.InlineKeyboardButton{row1}
 
 	var linkRow []gotgbot.InlineKeyboardButton
 	if cleanGroupUser := cleanTelegramHandle(ev.Chat.Username); cleanGroupUser != "" {
-		linkRow = append(linkRow, URLButton("Open Group", "https://t.me/"+cleanGroupUser, StyleSuccess))
+		linkRow = append(linkRow, URLButtonWithIcon(cfg, "btn_open", "Open Group", "https://t.me/"+cleanGroupUser, StyleSuccess))
 	}
 	if cleanActorUser != "" {
-		linkRow = append(linkRow, URLButton("User Profile", "https://t.me/"+cleanActorUser, StylePrimary))
+		linkRow = append(linkRow, URLButtonWithIcon(cfg, "btn_profile", "User Profile", "https://t.me/"+cleanActorUser, StylePrimary))
 	}
 	if len(linkRow) > 0 {
 		rows = append(rows, linkRow)
@@ -101,6 +109,11 @@ func GroupMembershipLogRichCard(ev GroupMembershipLogEvent) (gotgbot.InputRichMe
 
 // StartLogRichCard builds the premium logger group card when a user starts the bot in PM.
 func StartLogRichCard(ev StartLogEvent) (gotgbot.InputRichMessage, gotgbot.InlineKeyboardMarkup) {
+	return StartLogRichCardFor(nil, ev)
+}
+
+// StartLogRichCardFor builds the PM start logger card using cfg's icon/emoji settings.
+func StartLogRichCardFor(cfg *config.Config, ev StartLogEvent) (gotgbot.InputRichMessage, gotgbot.InlineKeyboardMarkup) {
 	botName := strings.TrimSpace(ev.BotName)
 	if botName == "" {
 		botName = "ANAYA MUSIC"
@@ -114,33 +127,33 @@ func StartLogRichCard(ev StartLogEvent) (gotgbot.InputRichMessage, gotgbot.Inlin
 			langCode = strings.ToUpper(lc)
 		}
 		if ev.User.IsPremium {
-			premiumStatus = "✨ Yes"
+			premiumStatus = IconHTML(cfg, "brand") + " Yes"
 		}
 	}
 
 	lines := []string{
-		"<b>🚀 ʙσᴛ sᴛᴧʀᴛєᴅ ɪη ᴘᴍ</b>",
+		fmt.Sprintf("<b>%s ʙσᴛ sᴛᴧʀᴛєᴅ ɪη ᴘᴍ</b>", IconHTML(cfg, "rocket")),
 		"",
-		"👤 <b>ηᴧᴍє:</b> " + userMention,
-		"🆔 <b>ᴜsєʀ ɪᴅ:</b> " + userIDText,
-		"🔗 <b>ᴜsєʀηᴧᴍє:</b> " + EscapeHTML(userHandle),
-		"🌐 <b>ʟᴧηɢᴜᴧɢє:</b> <code>" + EscapeHTML(langCode) + "</code>",
-		"💎 <b>ᴘʀєᴍɪᴜᴍ:</b> " + premiumStatus,
+		fmt.Sprintf("%s <b>ηᴧᴍє:</b> %s", IconHTML(cfg, "user"), userMention),
+		fmt.Sprintf("%s <b>ᴜsєʀ ɪᴅ:</b> %s", IconHTML(cfg, "id"), userIDText),
+		fmt.Sprintf("%s <b>ᴜsєʀηᴧᴍє:</b> %s", IconHTML(cfg, "link"), EscapeHTML(userHandle)),
+		fmt.Sprintf("%s <b>ʟᴧηɢᴜᴧɢє:</b> <code>%s</code>", IconHTML(cfg, "globe"), EscapeHTML(langCode)),
+		fmt.Sprintf("%s <b>ᴘʀєᴍɪᴜᴍ:</b> %s", IconHTML(cfg, "gem"), premiumStatus),
 	}
 	if arg := strings.TrimSpace(ev.StartArg); arg != "" {
-		lines = append(lines, "🏷 <b>ᴘᴧʏʟσᴧᴅ:</b> <code>"+EscapeHTML(arg)+"</code>")
+		lines = append(lines, fmt.Sprintf("%s <b>ᴘᴧʏʟσᴧᴅ:</b> <code>%s</code>", IconHTML(cfg, "tag"), EscapeHTML(arg)))
 	}
 	lines = append(lines,
 		"",
-		"🕒 <b>ᴛɪᴍє:</b> <code>"+EscapeHTML(FormatISTTime(ev.Timestamp))+"</code>",
+		fmt.Sprintf("%s <b>ᴛɪᴍє:</b> <code>%s</code>", IconHTML(cfg, "time"), EscapeHTML(FormatISTTime(ev.Timestamp))),
 	)
 
 	var btnRow []gotgbot.InlineKeyboardButton
 	if userID > 0 {
-		btnRow = append(btnRow, CopyButton("Copy User ID", strconv.FormatInt(userID, 10), StylePrimary))
+		btnRow = append(btnRow, CopyButtonWithIcon(cfg, "btn_copy", "Copy User ID", strconv.FormatInt(userID, 10), StylePrimary))
 	}
 	if cleanUser != "" {
-		btnRow = append(btnRow, URLButton("User Profile", "https://t.me/"+cleanUser, StyleSuccess))
+		btnRow = append(btnRow, URLButtonWithIcon(cfg, "btn_profile", "User Profile", "https://t.me/"+cleanUser, StyleSuccess))
 	}
 	var mk gotgbot.InlineKeyboardMarkup
 	if len(btnRow) > 0 {
@@ -148,9 +161,9 @@ func StartLogRichCard(ev StartLogEvent) (gotgbot.InputRichMessage, gotgbot.Inlin
 	}
 
 	bodyHTML := "<blockquote><p>" + strings.Join(lines, "<br/>") + "</p></blockquote>"
-	heading := "✨ " + botName + " • sᴛᴧʀᴛ ʟσɢ"
+	headingHTML := FormatIconHeading(cfg, "brand", botName+" • sᴛᴧʀᴛ ʟσɢ")
 	footer := botName + " • Private Start Logger"
-	return RichCardWithButtons(heading, bodyHTML, footer, mk), mk
+	return RichCardWithHTMLHeading(headingHTML, bodyHTML, footer, mk), mk
 }
 
 func resolveLogActor(u *gotgbot.User) (mentionHTML string, id int64, idHTML string, handle string, cleanHandle string) {

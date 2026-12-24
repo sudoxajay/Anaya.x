@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -43,17 +45,46 @@ func (c *cooldownTracker) mark(d time.Duration) {
 	c.mu.Unlock()
 }
 
+func redactURLError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var ue *url.Error
+	if !errors.As(err, &ue) || ue.URL == "" {
+		return err
+	}
+	parsed, parseErr := url.Parse(ue.URL)
+	if parseErr != nil {
+		return err
+	}
+	q := parsed.Query()
+	changed := false
+	for _, k := range []string{"api_key", "key", "token"} {
+		if q.Has(k) {
+			q.Set(k, "REDACTED")
+			changed = true
+		}
+	}
+	if !changed {
+		return err
+	}
+	parsed.RawQuery = q.Encode()
+	cp := *ue
+	cp.URL = parsed.String()
+	return &cp
+}
+
 func fetchAPIBody(ctx context.Context, client *http.Client, endpoint, provider string, cd *cooldownTracker) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return nil, err
+		return nil, redactURLError(err)
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "AnayaMusicBot-Go/1.0")
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, redactURLError(err)
 	}
 	defer resp.Body.Close()
 
@@ -86,15 +117,31 @@ func downloadFromCandidates(
 	candidates []string,
 	destPath, provider string,
 	cd *cooldownTracker,
+	validate func(string) error,
 ) (string, error) {
 	var onRL func(time.Duration)
 	if cd != nil {
 		onRL = cd.mark
 	}
-	var lastErr error
+	var lastErr, authErr error
 	for _, endpoint := range candidates {
+		if err := ctx.Err(); err != nil {
+			if authErr != nil {
+				return "", authErr
+			}
+			return "", err
+		}
 		err := downloadHTTPFile(ctx, client, endpoint, destPath, provider, onRL)
 		if err == nil {
+			if validate != nil {
+				if vErr := validate(destPath); vErr != nil {
+					// Audio-only response to a video request: discard it and try the
+					// next endpoint instead of caching a fake .mp4 video track.
+					_ = os.Remove(destPath)
+					lastErr = vErr
+					continue
+				}
+			}
 			return destPath, nil
 		}
 		lastErr = err
@@ -102,6 +149,12 @@ func downloadFromCandidates(
 		if errors.As(err, &rl) {
 			return "", err
 		}
+		if authErr == nil && IsConfigOrAuthError(err) {
+			authErr = err
+		}
+	}
+	if authErr != nil {
+		return "", authErr
 	}
 	return "", lastErr
 }
@@ -109,6 +162,10 @@ func downloadFromCandidates(
 // sharedMusicTransport keeps warm HTTP/2 + TLS keep-alive pools across ANAYA API requests
 // so repeated searches, playlist lookups, and media downloads avoid repeated TLS handshakes.
 var sharedMusicTransport = &http.Transport{
+	DialContext: (&net.Dialer{
+		Timeout:   5 * time.Second,
+		KeepAlive: 30 * time.Second,
+	}).DialContext,
 	MaxIdleConns:          64,
 	MaxIdleConnsPerHost:   24,
 	IdleConnTimeout:       90 * time.Second,
@@ -156,7 +213,7 @@ func downloadHTTPFile(
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return err
+		return redactURLError(err)
 	}
 	defer resp.Body.Close()
 
@@ -181,11 +238,11 @@ func downloadHTTPFile(
 	if err := os.MkdirAll(filepath.Dir(destPath), 0o755); err != nil {
 		return err
 	}
-	tmpPath := destPath + ".part"
-	f, err := os.Create(tmpPath)
+	f, err := os.CreateTemp(filepath.Dir(destPath), filepath.Base(destPath)+".*.part")
 	if err != nil {
 		return err
 	}
+	tmpPath := f.Name()
 	written, copyErr := io.Copy(f, resp.Body)
 	closeErr := f.Close()
 	if copyErr != nil {
@@ -196,6 +253,10 @@ func downloadHTTPFile(
 		_ = os.Remove(tmpPath)
 		return closeErr
 	}
+	if resp.ContentLength > 0 && written != resp.ContentLength {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("%s truncated media download (got %d of %d bytes)", provider, written, resp.ContentLength)
+	}
 	if written < 1024 {
 		_ = os.Remove(tmpPath)
 		return fmt.Errorf("%s downloaded media too small (%d bytes)", provider, written)
@@ -204,7 +265,11 @@ func downloadHTTPFile(
 		_ = os.Remove(tmpPath)
 		return summarizeHTTPError(provider, resp.StatusCode, "text/plain", sniff)
 	}
-	return os.Rename(tmpPath, destPath)
+	if err := os.Rename(tmpPath, destPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	return nil
 }
 
 func inspectTextErrorPayload(path string) ([]byte, bool) {

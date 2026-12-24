@@ -74,22 +74,23 @@ type participantMediaState struct {
 // Manager coordinates pure-Go WebRTC group calls (gotgcall) and MTProto
 // assistant signalling (gogram).
 type Manager struct {
-	cfg         *config.Config
-	logger      *slog.Logger
-	tg          *telegram.Client
-	sig         callSignaler
-	call        rtcCallClient
-	mu          sync.RWMutex
-	active      map[int64]telegram.InputGroupCall
-	mediaState  map[int64]participantMediaState
-	suppressEnd map[int64]int
-	opMu        [64]sync.Mutex
-	mediaSyncMu [64]sync.Mutex
-	ready       bool
-	onEnd       StreamEndFunc
-	onCallEnded func(chatID int64)
-	meID        int64
-	meUser      string
+	cfg          *config.Config
+	logger       *slog.Logger
+	tg           *telegram.Client
+	sig          callSignaler
+	call         rtcCallClient
+	mu           sync.RWMutex
+	active       map[int64]telegram.InputGroupCall
+	mediaState   map[int64]participantMediaState
+	suppressEnd  map[int64]int
+	opMu         [64]sync.Mutex
+	mediaSyncMu  [64]sync.Mutex
+	ready        bool
+	onEnd        StreamEndFunc
+	onCallEnded  func(chatID int64)
+	meID         int64
+	meAccessHash int64
+	meUser       string
 }
 
 // NewManager creates a Voice Chat manager. If API_ID, API_HASH, or ASSISTANT_SESSION
@@ -232,6 +233,7 @@ func NewManager(cfg *config.Config, logger *slog.Logger) (*Manager, error) {
 	m.sig = &gogramSignaler{tg: tgClient, cfg: cfg}
 	m.ready = true
 	m.meID = me.ID
+	m.meAccessHash = me.AccessHash
 	m.meUser = me.Username
 
 	tgClient.AddRawHandler(&telegram.UpdateGroupCall{}, func(u telegram.Update, _ *telegram.Client) error {
@@ -252,6 +254,7 @@ func NewManager(cfg *config.Config, logger *slog.Logger) (*Manager, error) {
 		return nil
 	})
 
+	meID := me.ID
 	tgClient.AddRawHandler(&telegram.UpdateGroupCallParticipants{}, func(u telegram.Update, _ *telegram.Client) error {
 		upd, ok := u.(*telegram.UpdateGroupCallParticipants)
 		if !ok {
@@ -259,7 +262,7 @@ func NewManager(cfg *config.Config, logger *slog.Logger) (*Manager, error) {
 		}
 		for _, p := range upd.Participants {
 			usr, ok := p.Peer.(*telegram.PeerUser)
-			if !ok || usr.UserID != m.meID {
+			if !ok || usr.UserID != meID {
 				continue
 			}
 			if p.Left {
@@ -279,6 +282,15 @@ func NewManager(cfg *config.Config, logger *slog.Logger) (*Manager, error) {
 	})
 
 	logger.Info("assistant connected for voice chats", "assistant_id", me.ID, "username", me.Username)
+	// Pre-warm MemorySession peer cache across assistant's recent dialogs so
+	// supergroups aren't missed right after a restart due to GetDialogs() defaulting to Limit=1.
+	go func() {
+		warmupCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if _, dlErr := tgClient.GetDialogs(&telegram.DialogOptions{Limit: 200, Context: warmupCtx}); dlErr != nil {
+			logger.Debug("initial assistant dialog warmup note", "error", dlErr)
+		}
+	}()
 	return m, nil
 }
 
@@ -354,7 +366,40 @@ func (m *Manager) AssistantInfo() (int64, string) {
 	return m.meID, m.meUser
 }
 
-// JoinInviteLink makes the assistant join a group using an invite link or username.
+func extractInviteHash(invite string) (string, bool) {
+	raw := strings.TrimSpace(invite)
+	var hash string
+	switch {
+	case strings.Contains(raw, "/+"):
+		parts := strings.Split(raw, "/+")
+		hash = parts[len(parts)-1]
+	case strings.Contains(raw, "joinchat/"):
+		parts := strings.Split(raw, "joinchat/")
+		hash = parts[len(parts)-1]
+	default:
+		return "", false
+	}
+	if cut := strings.IndexAny(hash, "?#/"); cut >= 0 {
+		hash = hash[:cut]
+	}
+	hash = strings.TrimSpace(hash)
+	return hash, hash != ""
+}
+
+func cacheUpdatesPeers(tg *telegram.Client, upd telegram.Updates) {
+	if tg == nil || upd == nil {
+		return
+	}
+	switch u := upd.(type) {
+	case *telegram.UpdatesObj:
+		tg.Cache.UpdatePeersToCache(u.Users, u.Chats)
+	case *telegram.UpdatesCombined:
+		tg.Cache.UpdatePeersToCache(u.Users, u.Chats)
+	}
+}
+
+// JoinInviteLink makes the assistant join a group using an invite link or username
+// and populates Gogram's peer cache for that chat even if already a member.
 func (m *Manager) JoinInviteLink(invite string) error {
 	if !m.Ready() || m.tg == nil {
 		return errors.New("voice assistant is not configured")
@@ -363,19 +408,39 @@ func (m *Manager) JoinInviteLink(invite string) error {
 	if invite == "" {
 		return errors.New("empty invite link")
 	}
-	if strings.Contains(invite, "/+") {
-		parts := strings.Split(invite, "/+")
-		hash := strings.TrimSpace(parts[len(parts)-1])
-		_, err := m.tg.MessagesImportChatInvite(hash)
+	if hash, ok := extractInviteHash(invite); ok {
+		res, err := m.tg.MessagesImportChatInvite(hash)
+		if err == nil {
+			if okRes, isOk := res.(*telegram.MessagesChatInviteJoinResultOk); isOk {
+				cacheUpdatesPeers(m.tg, okRes.Updates)
+			}
+			_, _ = m.tg.GetDialogs(&telegram.DialogOptions{Limit: 20})
+			return nil
+		}
+		if telegram.MatchError(err, "USER_ALREADY_PARTICIPANT") {
+			if chk, chkErr := m.tg.MessagesCheckChatInvite(hash); chkErr == nil {
+				if already, isAlready := chk.(*telegram.ChatInviteAlready); isAlready && already.Chat != nil {
+					m.tg.Cache.UpdatePeersToCache(nil, []telegram.Chat{already.Chat})
+					return nil
+				}
+			}
+			_, _ = m.tg.GetDialogs(&telegram.DialogOptions{Limit: 100})
+			return nil
+		}
 		return err
 	}
-	if strings.Contains(invite, "joinchat/") {
-		parts := strings.Split(invite, "joinchat/")
-		hash := strings.TrimSpace(parts[len(parts)-1])
-		_, err := m.tg.MessagesImportChatInvite(hash)
-		return err
+	ch, err := m.tg.JoinChannel(invite)
+	if ch != nil {
+		m.tg.Cache.UpdatePeersToCache(nil, []telegram.Chat{ch})
 	}
-	_, err := m.tg.JoinChannel(invite)
+	if err != nil && telegram.MatchError(err, "USER_ALREADY_PARTICIPANT") {
+		peerArg := invite
+		if matches := telegram.UsernameRe.FindStringSubmatch(invite); len(matches) >= 2 {
+			peerArg = matches[1]
+		}
+		_, _ = m.tg.ResolvePeer(peerArg)
+		return nil
+	}
 	return err
 }
 
@@ -475,7 +540,7 @@ func (m *Manager) playSync(ctx context.Context, chatID int64, filePath string, i
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := m.ensureConnected(chatID, allowCreate, isVideo); err != nil {
+	if err := m.ensureConnected(ctx, chatID, allowCreate, isVideo); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
@@ -495,12 +560,23 @@ func (m *Manager) playSync(ctx context.Context, chatID int64, filePath string, i
 			errA := m.call.SetStreamSources(chatID, audioSrc)
 			popA()
 			if errA == nil {
-				m.logger.Warn("video track fallback to audio-only stream", "chat_id", chatID, "file", filePath, "video_err", err)
+				// Keep playback alive, but make the downgrade loud in logs so a broken
+				// video pipeline (missing libvpx, no video stream, encoder failure) can
+				// be diagnosed instead of silently turning /vplay into /play.
+				m.logger.Warn("vplay fell back to audio-only: video stream unavailable",
+					"chat_id", chatID, "file", filePath, "video_err", err)
+				if diag := music.DiagnoseFFmpegFile(m.cfg.FFmpegPath, filePath); diag != "" {
+					m.logger.Error("vplay video diagnostics", "chat_id", chatID, "file", filePath, "diag", diag)
+				}
 				m.syncParticipantMediaState(chatID, true)
 				return nil
 			}
-			src = audioSrc
-			actualIsVideo = false
+			// Only downgrade to audio-only on rejoin when the original failure was media/FFmpeg-related;
+			// stale WebRTC errors should retry with the original video source.
+			if isMediaOrFFmpegError(err) && !isMediaOrFFmpegError(errA) {
+				src = audioSrc
+				actualIsVideo = false
+			}
 		}
 		if isMediaOrFFmpegError(err) {
 			if diag := music.DiagnoseFFmpegFile(m.cfg.FFmpegPath, filePath); diag != "" {
@@ -517,7 +593,7 @@ func (m *Manager) playSync(ctx context.Context, chatID int64, filePath string, i
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err2 := m.ensureConnected(chatID, allowCreate, actualIsVideo); err2 != nil {
+		if err2 := m.ensureConnected(ctx, chatID, allowCreate, actualIsVideo); err2 != nil {
 			return fmt.Errorf("stream start failed (%w) and rejoin failed (%v)", err, err2)
 		}
 		pop2 := m.pushSuppressEnd(chatID)
@@ -550,7 +626,10 @@ func (m *Manager) lockChatOp(chatID int64) func() {
 	return mu.Unlock
 }
 
-func (m *Manager) ensureConnected(chatID int64, allowCreate, isVideo bool) error {
+func (m *Manager) ensureConnected(ctx context.Context, chatID int64, allowCreate, isVideo bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	m.mu.RLock()
 	_, connected := m.active[chatID]
 	m.mu.RUnlock()
@@ -569,11 +648,18 @@ func (m *Manager) ensureConnected(chatID int64, allowCreate, isVideo bool) error
 	if err != nil {
 		return err
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	_ = m.call.Stop(chatID)
 	localParams, err := m.call.CreateCall(chatID)
 	if err != nil {
 		return fmt.Errorf("create local WebRTC call: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		_ = m.call.Stop(chatID)
+		return err
 	}
 
 	remoteParams, err := m.joinAndGetRemoteParams(inputCall, localParams, isVideo)
@@ -581,10 +667,21 @@ func (m *Manager) ensureConnected(chatID int64, allowCreate, isVideo bool) error
 		_ = m.call.Stop(chatID)
 		return err
 	}
+	if err := ctx.Err(); err != nil {
+		_ = m.sig.LeaveGroupCall(inputCall)
+		_ = m.call.Stop(chatID)
+		return err
+	}
 
 	if err := m.call.Connect(chatID, remoteParams); err != nil {
+		_ = m.sig.LeaveGroupCall(inputCall)
 		_ = m.call.Stop(chatID)
 		return fmt.Errorf("connect WebRTC call: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		_ = m.sig.LeaveGroupCall(inputCall)
+		_ = m.call.Stop(chatID)
+		return err
 	}
 
 	m.mu.Lock()
@@ -715,14 +812,23 @@ func (g *gogramSignaler) LeaveGroupCall(call telegram.InputGroupCall) error {
 	return err
 }
 
-func (g *gogramSignaler) ResolveOrCreateCall(chatID int64, allowCreate bool) (telegram.InputGroupCall, error) {
-	peer, err := g.tg.ResolvePeer(chatID)
-	if err != nil {
-		// Assistant may have just joined or been approved via Bot API join request;
-		// refresh dialogs so Gogram's peer cache picks up the chat.
-		_, _ = g.tg.GetDialogs()
-		peer, err = g.tg.ResolvePeer(chatID)
+func (g *gogramSignaler) resolvePeerWithRefresh(chatID int64) (telegram.InputPeer, error) {
+	if peer, err := g.tg.ResolvePeer(chatID); err == nil {
+		return peer, nil
 	}
+	// Bare GetDialogs() in Gogram defaults to Limit=1; fetch progressive batches so
+	// MemorySession populates supergroups/chats deeper than the newest dialog.
+	for _, lim := range []int32{100, 500} {
+		_, _ = g.tg.GetDialogs(&telegram.DialogOptions{Limit: lim})
+		if peer, err := g.tg.ResolvePeer(chatID); err == nil {
+			return peer, nil
+		}
+	}
+	return g.tg.ResolvePeer(chatID)
+}
+
+func (g *gogramSignaler) ResolveOrCreateCall(chatID int64, allowCreate bool) (telegram.InputGroupCall, error) {
+	peer, err := g.resolvePeerWithRefresh(chatID)
 	if err != nil {
 		return nil, fmt.Errorf("assistant could not resolve chat %d (make sure assistant joined the group): %w", chatID, err)
 	}
@@ -821,16 +927,30 @@ func extractInputGroupCall(upds telegram.Updates) telegram.InputGroupCall {
 }
 
 func (m *Manager) joinAndGetRemoteParams(call telegram.InputGroupCall, localParams string, isVideo bool) (string, error) {
-	me, err := m.sig.GetMe()
-	if err != nil {
-		return "", fmt.Errorf("assistant GetMe: %w", err)
+	m.mu.RLock()
+	meID := m.meID
+	meAccessHash := m.meAccessHash
+	m.mu.RUnlock()
+
+	if meID == 0 || meAccessHash == 0 {
+		me, err := m.sig.GetMe()
+		if err != nil {
+			return "", fmt.Errorf("assistant GetMe: %w", err)
+		}
+		meID = me.ID
+		meAccessHash = me.AccessHash
+		m.mu.Lock()
+		m.meID = meID
+		m.meAccessHash = meAccessHash
+		m.mu.Unlock()
 	}
+
 	updates, err := m.sig.JoinGroupCall(&telegram.PhoneJoinGroupCallParams{
 		Call:         call,
 		VideoStopped: !isVideo,
 		JoinAs: &telegram.InputPeerUser{
-			UserID:     me.ID,
-			AccessHash: me.AccessHash,
+			UserID:     meID,
+			AccessHash: meAccessHash,
 		},
 		Params: &telegram.DataJson{Data: localParams},
 	})

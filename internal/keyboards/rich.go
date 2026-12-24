@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/PaulSonOfLars/gotgbot/v2"
+
+	"anayamusic/internal/config"
 )
 
 // AttachableRichMessage wraps InputRichMessage so local InputMedia files
@@ -48,6 +50,109 @@ func (a AttachableRichMessage) Attach(name string, w *multipart.Writer) error {
 // MarshalJSON delegates JSON encoding to the wrapped InputRichMessage after Attach populates attach:// values.
 func (a AttachableRichMessage) MarshalJSON() ([]byte, error) {
 	return json.Marshal(a.InputRichMessage)
+}
+
+func rewindInputFile(f gotgbot.InputFileOrString) {
+	if fr, ok := f.(*gotgbot.FileReader); ok && fr != nil {
+		if seeker, ok := fr.Data.(io.Seeker); ok {
+			_, _ = seeker.Seek(0, io.SeekStart)
+		}
+	}
+}
+
+func rewindInputMedia(media any) {
+	switch v := media.(type) {
+	case gotgbot.InputMediaPhoto:
+		rewindInputFile(v.Media)
+	case *gotgbot.InputMediaPhoto:
+		if v != nil {
+			rewindInputFile(v.Media)
+		}
+	case gotgbot.InputMediaVideo:
+		rewindInputFile(v.Media)
+		rewindInputFile(v.Thumbnail)
+	case *gotgbot.InputMediaVideo:
+		if v != nil {
+			rewindInputFile(v.Media)
+			rewindInputFile(v.Thumbnail)
+		}
+	case gotgbot.InputMediaAnimation:
+		rewindInputFile(v.Media)
+		rewindInputFile(v.Thumbnail)
+	case *gotgbot.InputMediaAnimation:
+		if v != nil {
+			rewindInputFile(v.Media)
+			rewindInputFile(v.Thumbnail)
+		}
+	case gotgbot.InputMediaAudio:
+		rewindInputFile(v.Media)
+		rewindInputFile(v.Thumbnail)
+	case *gotgbot.InputMediaAudio:
+		if v != nil {
+			rewindInputFile(v.Media)
+			rewindInputFile(v.Thumbnail)
+		}
+	case gotgbot.InputMediaDocument:
+		rewindInputFile(v.Media)
+		rewindInputFile(v.Thumbnail)
+	case *gotgbot.InputMediaDocument:
+		if v != nil {
+			rewindInputFile(v.Media)
+			rewindInputFile(v.Thumbnail)
+		}
+	case gotgbot.InputMediaVoiceNote:
+		rewindInputFile(v.Media)
+	case *gotgbot.InputMediaVoiceNote:
+		if v != nil {
+			rewindInputFile(v.Media)
+		}
+	}
+}
+
+func rewindRichMediaReaders(rm gotgbot.InputRichMessage) {
+	for _, m := range rm.Media {
+		rewindInputMedia(m.Media)
+	}
+	for _, blk := range rm.Blocks {
+		switch b := blk.(type) {
+		case gotgbot.InputRichBlockPhoto:
+			rewindInputMedia(b.Photo)
+		case *gotgbot.InputRichBlockPhoto:
+			if b != nil {
+				rewindInputMedia(b.Photo)
+			}
+		case gotgbot.InputRichBlockVideo:
+			rewindInputMedia(b.Video)
+		case *gotgbot.InputRichBlockVideo:
+			if b != nil {
+				rewindInputMedia(b.Video)
+			}
+		case gotgbot.InputRichBlockAnimation:
+			rewindInputMedia(b.Animation)
+		case *gotgbot.InputRichBlockAnimation:
+			if b != nil {
+				rewindInputMedia(b.Animation)
+			}
+		case gotgbot.InputRichBlockAudio:
+			rewindInputMedia(b.Audio)
+		case *gotgbot.InputRichBlockAudio:
+			if b != nil {
+				rewindInputMedia(b.Audio)
+			}
+		case gotgbot.InputRichBlockDocument:
+			rewindInputMedia(b.Document)
+		case *gotgbot.InputRichBlockDocument:
+			if b != nil {
+				rewindInputMedia(b.Document)
+			}
+		case gotgbot.InputRichBlockVoiceNote:
+			rewindInputMedia(b.VoiceNote)
+		case *gotgbot.InputRichBlockVoiceNote:
+			if b != nil {
+				rewindInputMedia(b.VoiceNote)
+			}
+		}
+	}
 }
 
 var (
@@ -122,6 +227,46 @@ func ExtractPhotoFileIDs(msg *gotgbot.Message) []string {
 	return photoIDs
 }
 
+// ExtractVideoFileIDs reads uploaded video/animation file_ids from a sent/edited Telegram RichMessage or message.
+// Animations are prefixed with PlayerVideoFileID(..., true) so callers reconstruct the matching media type.
+func ExtractVideoFileIDs(msg *gotgbot.Message) []string {
+	if msg == nil {
+		return nil
+	}
+	var videoIDs []string
+	if msg.RichMessage != nil {
+		msg.RichMessage.Walk(func(b gotgbot.RichBlock) bool {
+			switch v := b.(type) {
+			case gotgbot.RichBlockVideo:
+				if v.Video.FileId != "" {
+					videoIDs = append(videoIDs, PlayerVideoFileID(v.Video.FileId, false))
+				}
+			case *gotgbot.RichBlockVideo:
+				if v != nil && v.Video.FileId != "" {
+					videoIDs = append(videoIDs, PlayerVideoFileID(v.Video.FileId, false))
+				}
+			case gotgbot.RichBlockAnimation:
+				if v.Animation.FileId != "" {
+					videoIDs = append(videoIDs, PlayerVideoFileID(v.Animation.FileId, true))
+				}
+			case *gotgbot.RichBlockAnimation:
+				if v != nil && v.Animation.FileId != "" {
+					videoIDs = append(videoIDs, PlayerVideoFileID(v.Animation.FileId, true))
+				}
+			}
+			return true
+		}, nil)
+	}
+	if len(videoIDs) == 0 {
+		if msg.Video != nil && msg.Video.FileId != "" {
+			videoIDs = append(videoIDs, PlayerVideoFileID(msg.Video.FileId, false))
+		} else if msg.Animation != nil && msg.Animation.FileId != "" {
+			videoIDs = append(videoIDs, PlayerVideoFileID(msg.Animation.FileId, true))
+		}
+	}
+	return videoIDs
+}
+
 func rememberFileIDs(refs []string, msg *gotgbot.Message) {
 	if len(refs) == 0 {
 		return
@@ -173,6 +318,48 @@ func OpenRichPhotoByFileID(id, fileID string) (gotgbot.InputRichMessageMedia, bo
 		Id:    id,
 		Media: gotgbot.InputMediaPhoto{Media: gotgbot.InputFileByID(fileID)},
 	}, true
+}
+
+// OpenRichVideoByFileID wraps a known Telegram video or animation file_id for InputRichMessageMedia.
+func OpenRichVideoByFileID(id, fileID string) (gotgbot.InputRichMessageMedia, bool) {
+	fileID = strings.TrimSpace(fileID)
+	if fileID == "" {
+		return gotgbot.InputRichMessageMedia{}, false
+	}
+	if strings.HasPrefix(fileID, playerAnimPrefix) {
+		rawID := strings.TrimSpace(strings.TrimPrefix(fileID, playerAnimPrefix))
+		if rawID == "" {
+			return gotgbot.InputRichMessageMedia{}, false
+		}
+		return gotgbot.InputRichMessageMedia{
+			Id:    id,
+			Media: gotgbot.InputMediaAnimation{Media: gotgbot.InputFileByID(rawID)},
+		}, true
+	}
+	return gotgbot.InputRichMessageMedia{
+		Id:    id,
+		Media: gotgbot.InputMediaVideo{Media: gotgbot.InputFileByID(fileID)},
+	}, true
+}
+
+func inputFileByIDValue(f gotgbot.InputFileOrString) string {
+	fr, ok := f.(*gotgbot.FileReader)
+	if !ok || fr == nil || fr.Data != nil {
+		return ""
+	}
+	raw, err := json.Marshal(fr)
+	if err != nil {
+		return ""
+	}
+	var val string
+	if err := json.Unmarshal(raw, &val); err != nil {
+		return ""
+	}
+	val = strings.TrimSpace(val)
+	if val == "" || strings.HasPrefix(val, "http://") || strings.HasPrefix(val, "https://") || strings.HasPrefix(val, "attach://") {
+		return ""
+	}
+	return val
 }
 
 // OpenRichPhoto prepares an InputRichMessageMedia photo entry using cached file_id, URL download, or local file.
@@ -322,13 +509,28 @@ func RichCard(heading, bodyHTML, footer string) gotgbot.InputRichMessage {
 	return RichCardWithButtons(heading, bodyHTML, footer, gotgbot.InlineKeyboardMarkup{})
 }
 
+// RichCardHTML builds a RichMessage card with a pre-formatted HTML heading (e.g. from FormatIconHeading).
+func RichCardHTML(headingHTML, bodyHTML, footer string) gotgbot.InputRichMessage {
+	return RichCardWithHTMLHeading(headingHTML, bodyHTML, footer, gotgbot.InlineKeyboardMarkup{})
+}
+
 // RichCardWithButtons builds a RichMessage card with proportional centered <tg-button-row>
 // Rich Buttons embedded cleanly inside the bottom of the bubble.
 func RichCardWithButtons(heading, bodyHTML, footer string, markup gotgbot.InlineKeyboardMarkup) gotgbot.InputRichMessage {
-	var sb strings.Builder
+	headingHTML := ""
 	if strings.TrimSpace(heading) != "" {
+		headingHTML = EscapeHTML(heading)
+	}
+	return RichCardWithHTMLHeading(headingHTML, bodyHTML, footer, markup)
+}
+
+// RichCardWithHTMLHeading builds a RichMessage card with pre-escaped headingHTML (allowing <tg-emoji> icons)
+// and proportional centered <tg-button-row> Rich Buttons embedded inside the bottom of the bubble.
+func RichCardWithHTMLHeading(headingHTML, bodyHTML, footer string, markup gotgbot.InlineKeyboardMarkup) gotgbot.InputRichMessage {
+	var sb strings.Builder
+	if strings.TrimSpace(headingHTML) != "" {
 		sb.WriteString("<h3>")
-		sb.WriteString(EscapeHTML(heading))
+		sb.WriteString(headingHTML)
 		sb.WriteString("</h3>\n")
 	}
 	sb.WriteString(bodyHTML)
@@ -345,13 +547,28 @@ func RichCardWithButtons(heading, bodyHTML, footer string, markup gotgbot.Inline
 }
 
 // TrackNotFoundHTML is the compact quote message shown when a song cannot be fetched or downloaded.
-const TrackNotFoundHTML = "♫ 𝐓𝐑𝐀𝐂𝐊 𝐍𝐎𝐓 𝐅𝐎𝐔𝐍𝐃<br/><br/>Seems like this one slipped away!<br/><br/>Try another track and let's keep the music going. ✨"
+const TrackNotFoundHTML = "♫ 𝐓𝐑𝐀𝐂𝐊 𝐍𝐎𝐓 𝐅𝐎𝐔𝐍𝐃<br/><br/>Seems like this one slipped away!<br/><br/>Try another track and let's keep the music going. ✦"
 
 // VCInactiveHTML is the quote card shown when /end or /stop is used while nothing is streaming.
-const VCInactiveHTML = "🔇 𝐕𝐎𝐈𝐂𝐄 𝐂𝐇𝐀𝐓 𝐈𝐍𝐀𝐂𝐓𝐈𝐕𝐄<br/><br/>Nothing is streaming in the voice chat right now.<br/><br/>Use <code>/play &lt;song&gt;</code> to start the vibe! ✨"
+const VCInactiveHTML = "⊘ 𝐕𝐎𝐈𝐂𝐄 𝐂𝐇𝐀𝐓 𝐈𝐍𝐀𝐂𝐓𝐈𝐕𝐄<br/><br/>Nothing is streaming in the voice chat right now.<br/><br/>Use <code>/play &lt;song&gt;</code> to start the vibe! ✦"
 
 // VCAlreadyEndedHTML is the quote card shown when stopping a voice chat that has already closed.
-const VCAlreadyEndedHTML = "🔇 𝐕𝐎𝐈𝐂𝐄 𝐂𝐇𝐀𝐓 𝐀𝐋𝐑𝐄𝐀𝐃𝐘 𝐄𝐍𝐃𝐄𝐃<br/><br/>This voice chat was already closed — queue &amp; state reset cleanly.<br/><br/>Start a fresh VC &amp; hit <code>/play</code> anytime! ✨"
+const VCAlreadyEndedHTML = "⊘ 𝐕𝐎𝐈𝐂𝐄 𝐂𝐇𝐀𝐓 𝐀𝐋𝐑𝐄𝐀𝐃𝐘 𝐄𝐍𝐃𝐄𝐃<br/><br/>This voice chat was already closed — queue &amp; state reset cleanly.<br/><br/>Start a fresh VC &amp; hit <code>/play</code> anytime! ✦"
+
+// TrackNotFoundQuoteHTML renders the Track Not Found quote with active monochrome/premium icons.
+func TrackNotFoundQuoteHTML(cfg *config.Config) string {
+	return fmt.Sprintf("%s 𝐓𝐑𝐀𝐂𝐊 𝐍𝐎𝐓 𝐅𝐎𝐔𝐍𝐃<br/><br/>Seems like this one slipped away!<br/><br/>Try another track and let's keep the music going. %s", IconHTML(cfg, "notes"), IconHTML(cfg, "brand"))
+}
+
+// VCInactiveQuoteHTML renders the VC Inactive quote with active monochrome/premium icons.
+func VCInactiveQuoteHTML(cfg *config.Config) string {
+	return fmt.Sprintf("%s 𝐕𝐎𝐈𝐂𝐄 𝐂𝐇𝐀𝐓 𝐈𝐍𝐀𝐂𝐓𝐈𝐕𝐄<br/><br/>Nothing is streaming in the voice chat right now.<br/><br/>Use <code>/play &lt;song&gt;</code> to start the vibe! %s", IconHTML(cfg, "muted"), IconHTML(cfg, "brand"))
+}
+
+// VCAlreadyEndedQuoteHTML renders the VC Already Ended quote with active monochrome/premium icons.
+func VCAlreadyEndedQuoteHTML(cfg *config.Config) string {
+	return fmt.Sprintf("%s 𝐕𝐎𝐈𝐂𝐄 𝐂𝐇𝐀𝐓 𝐀𝐋𝐑𝐄𝐀𝐃𝐘 𝐄𝐍𝐃𝐄𝐃<br/><br/>This voice chat was already closed — queue &amp; state reset cleanly.<br/><br/>Start a fresh VC &amp; hit <code>/play</code> anytime! %s", IconHTML(cfg, "muted"), IconHTML(cfg, "brand"))
+}
 
 // RichQuoteWithButtons renders a compact blockquote message with proportional Rich Buttons inside the bubble.
 func RichQuoteWithButtons(quoteHTML string, markup gotgbot.InlineKeyboardMarkup) gotgbot.InputRichMessage {
@@ -364,11 +581,16 @@ func RichQuoteWithButtons(quoteHTML string, markup gotgbot.InlineKeyboardMarkup)
 
 // DefaultActionMarkup returns clean, proportional navigation/close buttons for Rich Cards.
 func DefaultActionMarkup() gotgbot.InlineKeyboardMarkup {
+	return DefaultActionMarkupFor(nil)
+}
+
+// DefaultActionMarkupFor returns DefaultActionMarkup with optional custom button emoji icons.
+func DefaultActionMarkupFor(cfg *config.Config) gotgbot.InlineKeyboardMarkup {
 	return gotgbot.InlineKeyboardMarkup{
 		InlineKeyboard: [][]gotgbot.InlineKeyboardButton{
 			{
-				CallbackButton("Commands", "help:page:1", StylePrimary),
-				CallbackButton("Close", "player:close", StyleDanger),
+				CallbackButtonWithIcon(cfg, "btn_help", "Commands", "help:page:1", StylePrimary),
+				CallbackButtonWithIcon(cfg, "btn_close", "Close", "player:close", StyleDanger),
 			},
 		},
 	}
@@ -376,12 +598,17 @@ func DefaultActionMarkup() gotgbot.InlineKeyboardMarkup {
 
 // PlaybackActionMarkup returns clean quick playback buttons for queue/playback command replies.
 func PlaybackActionMarkup() gotgbot.InlineKeyboardMarkup {
+	return PlaybackActionMarkupFor(nil)
+}
+
+// PlaybackActionMarkupFor returns PlaybackActionMarkup with optional custom button emoji icons.
+func PlaybackActionMarkupFor(cfg *config.Config) gotgbot.InlineKeyboardMarkup {
 	return gotgbot.InlineKeyboardMarkup{
 		InlineKeyboard: [][]gotgbot.InlineKeyboardButton{
 			{
-				CallbackButton("Queue", "cmd:queue:view", StylePrimary),
-				CallbackButton("Commands", "help:page:2", StyleSuccess),
-				CallbackButton("Close", "player:close", StyleDanger),
+				CallbackButtonWithIcon(cfg, "btn_queue", "Queue", "cmd:queue:view", StylePrimary),
+				CallbackButtonWithIcon(cfg, "btn_help", "Commands", "help:page:2", StyleSuccess),
+				CallbackButtonWithIcon(cfg, "btn_close", "Close", "player:close", StyleDanger),
 			},
 		},
 	}
@@ -405,100 +632,120 @@ func CycleRichButtonsHTML(htmlStr string, phase int) string {
 
 // PingRichCard builds the /ping telemetry Rich Message card with embedded bubble buttons.
 func PingRichCard(botName string, tgLatency time.Duration, mongoStatus string, dbLatency time.Duration, apiOK, vcReady bool, uptime time.Duration, goroutines int) (gotgbot.InputRichMessage, gotgbot.InlineKeyboardMarkup) {
-	apiStatus := "✅ Online"
+	return PingRichCardFor(nil, botName, tgLatency, mongoStatus, dbLatency, apiOK, vcReady, uptime, goroutines)
+}
+
+// PingRichCardFor builds the /ping telemetry Rich Message card using cfg's icon/emoji settings.
+func PingRichCardFor(cfg *config.Config, botName string, tgLatency time.Duration, mongoStatus string, dbLatency time.Duration, apiOK, vcReady bool, uptime time.Duration, goroutines int) (gotgbot.InputRichMessage, gotgbot.InlineKeyboardMarkup) {
+	apiStatus := IconText(cfg, "ok") + " Online"
 	if !apiOK {
-		apiStatus = "⚡ Online (Standby)"
+		apiStatus = IconText(cfg, "bolt") + " Online (Standby)"
 	}
-	vcStatus := "✅ Ready (Voice)"
+	vcStatus := IconText(cfg, "ok") + " Ready (Voice)"
 	if !vcReady {
-		vcStatus = "⚠️ Session Pending"
+		vcStatus = IconText(cfg, "warn") + " Session Pending"
 	}
 
 	table := RichCompactTableHTML(
 		[]string{"Component", "Status / Metric"},
 		[][]string{
-			{"⚡ Telegram API", "<code>" + EscapeHTML(tgLatency.String()) + "</code>"},
-			{"🍃 MongoDB", "<code>" + EscapeHTML(mongoStatus+" ("+dbLatency.String()+")") + "</code>"},
-			{"🎵 Music Engine", "<code>" + EscapeHTML(apiStatus) + "</code>"},
-			{"🔊 Voice Engine", "<code>" + EscapeHTML(vcStatus) + "</code>"},
-			{"⏱ Uptime", "<code>" + EscapeHTML(uptime.String()) + "</code>"},
-			{"🧠 Goroutines", fmt.Sprintf("<code>%d</code>", goroutines)},
+			{IconHTML(cfg, "bolt") + " Telegram API", "<code>" + EscapeHTML(tgLatency.String()) + "</code>"},
+			{IconHTML(cfg, "db") + " MongoDB", "<code>" + EscapeHTML(mongoStatus+" ("+dbLatency.String()+")") + "</code>"},
+			{IconHTML(cfg, "music") + " Music Engine", "<code>" + EscapeHTML(apiStatus) + "</code>"},
+			{IconHTML(cfg, "speaker") + " Voice Engine", "<code>" + EscapeHTML(vcStatus) + "</code>"},
+			{IconHTML(cfg, "time") + " Uptime", "<code>" + EscapeHTML(uptime.String()) + "</code>"},
+			{IconHTML(cfg, "cpu") + " Goroutines", fmt.Sprintf("<code>%d</code>", goroutines)},
 		},
 		"Live Service Health",
 	)
 	mk := gotgbot.InlineKeyboardMarkup{
 		InlineKeyboard: [][]gotgbot.InlineKeyboardButton{
 			{
-				CallbackButton("Refresh Ping", "cmd:ping", StylePrimary),
-				CallbackButton("Live Stats", "cmd:stats", StyleSuccess),
+				CallbackButtonWithIcon(cfg, "btn_refresh", "Refresh Ping", "cmd:ping", StylePrimary),
+				CallbackButtonWithIcon(cfg, "btn_stats", "Live Stats", "cmd:stats", StyleSuccess),
 			},
 			{
-				CallbackButton("Commands", "help:page:1", StylePrimary),
-				CallbackButton("Close", "player:close", StyleDanger),
+				CallbackButtonWithIcon(cfg, "btn_help", "Commands", "help:page:1", StylePrimary),
+				CallbackButtonWithIcon(cfg, "btn_close", "Close", "player:close", StyleDanger),
 			},
 		},
 	}
-	return RichCardWithButtons("🏓 "+botName+" Pong!", table, botName, mk), mk
+	return RichCardWithHTMLHeading(FormatIconHeading(cfg, "ping", botName+" Pong!"), table, botName, mk), mk
 }
 
 // StatsRichCard builds the /stats telemetry Rich Message card with embedded bubble buttons.
 func StatsRichCard(botName string, users, chats, plays int64, activeVCs int, gbanned, blChats int64, ramMB float64) (gotgbot.InputRichMessage, gotgbot.InlineKeyboardMarkup) {
+	return StatsRichCardFor(nil, botName, users, chats, plays, activeVCs, gbanned, blChats, ramMB)
+}
+
+// StatsRichCardFor builds the /stats telemetry Rich Message card using cfg's icon/emoji settings.
+func StatsRichCardFor(cfg *config.Config, botName string, users, chats, plays int64, activeVCs int, gbanned, blChats int64, ramMB float64) (gotgbot.InputRichMessage, gotgbot.InlineKeyboardMarkup) {
 	table := RichCompactTableHTML(
 		[]string{"Metric", "Value"},
 		[][]string{
-			{"👥 Users", fmt.Sprintf("<code>%d</code>", users)},
-			{"💬 Groups", fmt.Sprintf("<code>%d</code>", chats)},
-			{"🎶 Total Plays", fmt.Sprintf("<code>%d</code>", plays)},
-			{"🔊 Active VCs", fmt.Sprintf("<code>%d</code>", activeVCs)},
-			{"🔨 GBanned Users", fmt.Sprintf("<code>%d</code>", gbanned)},
-			{"🚫 Blacklisted Chats", fmt.Sprintf("<code>%d</code>", blChats)},
-			{"💾 Go Heap", fmt.Sprintf("<code>%.2f MB</code>", ramMB)},
+			{IconHTML(cfg, "users") + " Users", fmt.Sprintf("<code>%d</code>", users)},
+			{IconHTML(cfg, "chat") + " Groups", fmt.Sprintf("<code>%d</code>", chats)},
+			{IconHTML(cfg, "notes") + " Total Plays", fmt.Sprintf("<code>%d</code>", plays)},
+			{IconHTML(cfg, "speaker") + " Active VCs", fmt.Sprintf("<code>%d</code>", activeVCs)},
+			{IconHTML(cfg, "ban") + " GBanned Users", fmt.Sprintf("<code>%d</code>", gbanned)},
+			{IconHTML(cfg, "error") + " Blacklisted Chats", fmt.Sprintf("<code>%d</code>", blChats)},
+			{IconHTML(cfg, "cpu") + " Go Heap", fmt.Sprintf("<code>%.2f MB</code>", ramMB)},
 		},
 		"Persistent MongoDB & Runtime Stats",
 	)
 	mk := gotgbot.InlineKeyboardMarkup{
 		InlineKeyboard: [][]gotgbot.InlineKeyboardButton{
 			{
-				CallbackButton("Refresh Stats", "cmd:stats", StylePrimary),
-				CallbackButton("Ping Check", "cmd:ping", StyleSuccess),
+				CallbackButtonWithIcon(cfg, "btn_refresh", "Refresh Stats", "cmd:stats", StylePrimary),
+				CallbackButtonWithIcon(cfg, "btn_ping", "Ping Check", "cmd:ping", StyleSuccess),
 			},
 			{
-				CallbackButton("Commands", "help:page:1", StylePrimary),
-				CallbackButton("Close", "player:close", StyleDanger),
+				CallbackButtonWithIcon(cfg, "btn_help", "Commands", "help:page:1", StylePrimary),
+				CallbackButtonWithIcon(cfg, "btn_close", "Close", "player:close", StyleDanger),
 			},
 		},
 	}
-	return RichCardWithButtons("📊 "+botName+" — Live Stats", table, botName, mk), mk
+	return RichCardWithHTMLHeading(FormatIconHeading(cfg, "stats", botName+" — Live Stats"), table, botName, mk), mk
 }
 
 // IDRichCard builds the /id Rich Message card with Copy & navigation buttons inside the bubble.
 func IDRichCard(botName string, userID, chatID, repliedID int64) (gotgbot.InputRichMessage, gotgbot.InlineKeyboardMarkup) {
+	return IDRichCardFor(nil, botName, userID, chatID, repliedID)
+}
+
+// IDRichCardFor builds the /id Rich Message card using cfg's icon/emoji settings.
+func IDRichCardFor(cfg *config.Config, botName string, userID, chatID, repliedID int64) (gotgbot.InputRichMessage, gotgbot.InlineKeyboardMarkup) {
 	rows := [][]string{
-		{"👤 Your User ID", fmt.Sprintf("<code>%d</code>", userID)},
-		{"💬 Chat ID", fmt.Sprintf("<code>%d</code>", chatID)},
+		{IconHTML(cfg, "user") + " Your User ID", fmt.Sprintf("<code>%d</code>", userID)},
+		{IconHTML(cfg, "chat") + " Chat ID", fmt.Sprintf("<code>%d</code>", chatID)},
 	}
 	if repliedID > 0 {
-		rows = append(rows, []string{"↩️ Replied User ID", fmt.Sprintf("<code>%d</code>", repliedID)})
+		rows = append(rows, []string{IconHTML(cfg, "reply") + " Replied User ID", fmt.Sprintf("<code>%d</code>", repliedID)})
 	}
 	table := RichCompactTableHTML([]string{"Entity", "ID"}, rows, "")
 	mk := gotgbot.InlineKeyboardMarkup{
 		InlineKeyboard: [][]gotgbot.InlineKeyboardButton{
 			{
-				CopyButton("Copy User ID", fmt.Sprintf("%d", userID), StylePrimary),
-				CopyButton("Copy Chat ID", fmt.Sprintf("%d", chatID), StyleSuccess),
+				CopyButtonWithIcon(cfg, "btn_copy", "Copy User ID", fmt.Sprintf("%d", userID), StylePrimary),
+				CopyButtonWithIcon(cfg, "btn_copy", "Copy Chat ID", fmt.Sprintf("%d", chatID), StyleSuccess),
 			},
 			{
-				CallbackButton("Profile", "cmd:info", StylePrimary),
-				CallbackButton("Commands", "help:page:3", StyleSuccess),
-				CallbackButton("Close", "player:close", StyleDanger),
+				CallbackButtonWithIcon(cfg, "btn_profile", "Profile", "cmd:info", StylePrimary),
+				CallbackButtonWithIcon(cfg, "btn_help", "Commands", "help:page:2", StyleSuccess),
+				CallbackButtonWithIcon(cfg, "btn_close", "Close", "player:close", StyleDanger),
 			},
 		},
 	}
-	return RichCardWithButtons("🆔 Telegram Identifiers", table, botName, mk), mk
+	return RichCardWithHTMLHeading(FormatIconHeading(cfg, "id", "Telegram Identifiers"), table, botName, mk), mk
 }
 
 // InfoRichCard builds the /info user profile Rich Message card with buttons inside the bubble.
 func InfoRichCard(botName string, userID int64, firstName, username, role string) (gotgbot.InputRichMessage, gotgbot.InlineKeyboardMarkup) {
+	return InfoRichCardFor(nil, botName, userID, firstName, username, role)
+}
+
+// InfoRichCardFor builds the /info user profile Rich Message card using cfg's icon/emoji settings.
+func InfoRichCardFor(cfg *config.Config, botName string, userID int64, firstName, username, role string) (gotgbot.InputRichMessage, gotgbot.InlineKeyboardMarkup) {
 	uname := "N/A"
 	if strings.TrimSpace(username) != "" {
 		uname = "@" + strings.TrimPrefix(username, "@")
@@ -506,80 +753,39 @@ func InfoRichCard(botName string, userID int64, firstName, username, role string
 	table := RichCompactTableHTML(
 		[]string{"Field", "Details"},
 		[][]string{
-			{"🆔 User ID", fmt.Sprintf("<code>%d</code>", userID)},
-			{"📛 Name", MentionHTML(userID, firstName)},
-			{"🔗 Username", "<code>" + EscapeHTML(uname) + "</code>"},
-			{"🛡 Bot Role", "<code>" + EscapeHTML(role) + "</code>"},
+			{IconHTML(cfg, "id") + " User ID", fmt.Sprintf("<code>%d</code>", userID)},
+			{IconHTML(cfg, "name") + " Name", MentionHTML(userID, firstName)},
+			{IconHTML(cfg, "link") + " Username", "<code>" + EscapeHTML(uname) + "</code>"},
+			{IconHTML(cfg, "shield") + " Bot Role", "<code>" + EscapeHTML(role) + "</code>"},
 		},
 		"",
 	)
 	mk := gotgbot.InlineKeyboardMarkup{
 		InlineKeyboard: [][]gotgbot.InlineKeyboardButton{
 			{
-				CopyButton("Copy User ID", fmt.Sprintf("%d", userID), StylePrimary),
-				CallbackButton("Show IDs", "cmd:id", StyleSuccess),
+				CopyButtonWithIcon(cfg, "btn_copy", "Copy User ID", fmt.Sprintf("%d", userID), StylePrimary),
+				CallbackButtonWithIcon(cfg, "btn_id", "Show IDs", "cmd:id", StyleSuccess),
 			},
 			{
-				CallbackButton("Commands", "help:page:3", StylePrimary),
-				CallbackButton("Close", "player:close", StyleDanger),
+				CallbackButtonWithIcon(cfg, "btn_help", "Commands", "help:page:2", StylePrimary),
+				CallbackButtonWithIcon(cfg, "btn_close", "Close", "player:close", StyleDanger),
 			},
 		},
 	}
-	return RichCardWithButtons("👤 User Profile", table, botName, mk), mk
-}
-
-// AdminsRichCard builds the /admins Rich Message card with buttons inside the bubble.
-func AdminsRichCard(botName, listHTML string) (gotgbot.InputRichMessage, gotgbot.InlineKeyboardMarkup) {
-	mk := gotgbot.InlineKeyboardMarkup{
-		InlineKeyboard: [][]gotgbot.InlineKeyboardButton{
-			{
-				CallbackButton("Refresh", "cmd:admins", StylePrimary),
-				CallbackButton("Chat Info", "cmd:chatinfo", StyleSuccess),
-			},
-			{
-				CallbackButton("Commands", "help:page:3", StylePrimary),
-				CallbackButton("Close", "player:close", StyleDanger),
-			},
-		},
-	}
-	return RichCardWithButtons("👑 Group Administrators", listHTML, botName, mk), mk
-}
-
-// ChatInfoRichCard builds the /chatinfo Rich Message card with buttons inside the bubble.
-func ChatInfoRichCard(botName, title string, chatID int64, members int, playMode, loop string, autoplay bool) (gotgbot.InputRichMessage, gotgbot.InlineKeyboardMarkup) {
-	table := RichCompactTableHTML(
-		[]string{"Property", "Value"},
-		[][]string{
-			{"🏷 Title", EscapeHTML(title)},
-			{"🆔 Chat ID", fmt.Sprintf("<code>%d</code>", chatID)},
-			{"👤 Members", fmt.Sprintf("<code>%d</code>", members)},
-			{"🎛 Play Mode", "<code>" + EscapeHTML(playMode) + "</code>"},
-			{"🔁 Loop", "<code>" + EscapeHTML(loop) + "</code>"},
-			{"⚡ Autoplay", fmt.Sprintf("<code>%v</code>", autoplay)},
-		},
-		"",
-	)
-	mk := gotgbot.InlineKeyboardMarkup{
-		InlineKeyboard: [][]gotgbot.InlineKeyboardButton{
-			{
-				CallbackButton("Admins", "cmd:admins", StylePrimary),
-				CallbackButton("Queue", "cmd:queue:view", StyleSuccess),
-			},
-			{
-				CallbackButton("Commands", "help:page:3", StylePrimary),
-				CallbackButton("Close", "player:close", StyleDanger),
-			},
-		},
-	}
-	return RichCardWithButtons("👥 Chat Information", table, botName, mk), mk
+	return RichCardWithHTMLHeading(FormatIconHeading(cfg, "user", "User Profile"), table, botName, mk), mk
 }
 
 // LyricsRichCard builds the /lyrics Rich Message card using clean expandable blockquote + bubble buttons.
 func LyricsRichCard(botName, title, artist, lyricsBody string) (gotgbot.InputRichMessage, gotgbot.InlineKeyboardMarkup) {
+	return LyricsRichCardFor(nil, botName, title, artist, lyricsBody)
+}
+
+// LyricsRichCardFor builds the /lyrics Rich Message card using cfg's icon/emoji settings.
+func LyricsRichCardFor(cfg *config.Config, botName, title, artist, lyricsBody string) (gotgbot.InputRichMessage, gotgbot.InlineKeyboardMarkup) {
 	if len(lyricsBody) > 12000 {
 		lyricsBody = lyricsBody[:12000] + "\n..."
 	}
-	heading := "📝 " + title
+	heading := title
 	if strings.TrimSpace(artist) != "" {
 		heading += " — " + artist
 	}
@@ -587,7 +793,8 @@ func LyricsRichCard(botName, title, artist, lyricsBody string) (gotgbot.InputRic
 		"<blockquote expandable>\n<p>%s</p>\n</blockquote>",
 		strings.ReplaceAll(EscapeHTML(lyricsBody), "\n", "<br/>"),
 	)
-	return RichCardWithButtons(heading, body, botName+" • Lyrics", PlaybackActionMarkup()), PlaybackActionMarkup()
+	mk := PlaybackActionMarkupFor(cfg)
+	return RichCardWithHTMLHeading(FormatIconHeading(cfg, "lyrics", heading), body, botName+" • Lyrics", mk), mk
 }
 
 // RichTableHTML generates a <table bordered striped> HTML block for Rich Messages.
@@ -691,22 +898,33 @@ func renderRichButtonTag(btn gotgbot.InlineKeyboardButton) string {
 		}
 	}
 
+	labelHTML := EscapeHTML(btn.Text)
+	if id := strings.TrimSpace(btn.IconCustomEmojiId); IsValidCustomEmojiID(id) {
+		alt := LookupAltByEmojiID(id)
+		emojiHTML := fmt.Sprintf(`<tg-emoji emoji-id="%s">%s</tg-emoji>`, id, EscapeHTML(alt))
+		if isIconOnlyButtonText(btn.Text) {
+			labelHTML = emojiHTML
+		} else {
+			labelHTML = emojiHTML + " " + labelHTML
+		}
+	}
+
 	var tag string
 	switch {
 	case btn.Url != "":
-		tag = fmt.Sprintf(`<tg-button type="url"%s url="%s">%s</tg-button>`, styleAttr, EscapeHTML(btn.Url), EscapeHTML(btn.Text))
+		tag = fmt.Sprintf(`<tg-button type="url"%s url="%s">%s</tg-button>`, styleAttr, EscapeHTML(btn.Url), labelHTML)
 	case btn.CallbackData != "":
-		tag = fmt.Sprintf(`<tg-button type="callback_data"%s data="%s">%s</tg-button>`, styleAttr, EscapeHTML(btn.CallbackData), EscapeHTML(btn.Text))
+		tag = fmt.Sprintf(`<tg-button type="callback_data"%s data="%s">%s</tg-button>`, styleAttr, EscapeHTML(btn.CallbackData), labelHTML)
 	case btn.CopyText != nil && btn.CopyText.Text != "":
-		tag = fmt.Sprintf(`<tg-button type="copy_text"%s text="%s">%s</tg-button>`, styleAttr, EscapeHTML(btn.CopyText.Text), EscapeHTML(btn.Text))
+		tag = fmt.Sprintf(`<tg-button type="copy_text"%s text="%s">%s</tg-button>`, styleAttr, EscapeHTML(btn.CopyText.Text), labelHTML)
 	case btn.WebApp != nil && btn.WebApp.Url != "":
-		tag = fmt.Sprintf(`<tg-button type="web_app"%s url="%s">%s</tg-button>`, styleAttr, EscapeHTML(btn.WebApp.Url), EscapeHTML(btn.Text))
+		tag = fmt.Sprintf(`<tg-button type="web_app"%s url="%s">%s</tg-button>`, styleAttr, EscapeHTML(btn.WebApp.Url), labelHTML)
 	case btn.SwitchInlineQuery != nil:
-		tag = fmt.Sprintf(`<tg-button type="switch_inline_query"%s query="%s">%s</tg-button>`, styleAttr, EscapeHTML(*btn.SwitchInlineQuery), EscapeHTML(btn.Text))
+		tag = fmt.Sprintf(`<tg-button type="switch_inline_query"%s query="%s">%s</tg-button>`, styleAttr, EscapeHTML(*btn.SwitchInlineQuery), labelHTML)
 	case btn.SwitchInlineQueryCurrentChat != nil:
-		tag = fmt.Sprintf(`<tg-button type="switch_inline_query_current_chat"%s query="%s">%s</tg-button>`, styleAttr, EscapeHTML(*btn.SwitchInlineQueryCurrentChat), EscapeHTML(btn.Text))
+		tag = fmt.Sprintf(`<tg-button type="switch_inline_query_current_chat"%s query="%s">%s</tg-button>`, styleAttr, EscapeHTML(*btn.SwitchInlineQueryCurrentChat), labelHTML)
 	default:
-		tag = fmt.Sprintf(`<tg-button type="disabled"%s>%s</tg-button>`, styleAttr, EscapeHTML(btn.Text))
+		tag = fmt.Sprintf(`<tg-button type="disabled"%s>%s</tg-button>`, styleAttr, labelHTML)
 	}
 	return tag
 }
@@ -748,6 +966,32 @@ func SendRich(
 		return nil, err
 	}
 
+	if ShouldFallbackCustomEmoji(err, rm.Html) {
+		cleanRM := rm
+		cleanRM.Html = StripCustomEmojiHTML(rm.Html)
+		if markup != nil && len(markup.InlineKeyboard) > 0 {
+			safeMK := StripButtonCustomEmojiIDs(*markup)
+			if !hasRowBtns {
+				opts.ReplyMarkup = safeMK
+			}
+			markup = &safeMK
+		}
+		rewindRichMediaReaders(cleanRM)
+		if len(cleanRM.Media) > 0 || len(cleanRM.Blocks) > 0 {
+			opts.RequestOpts.OverrideParams["rich_message"] = AttachableRichMessage{InputRichMessage: cleanRM}
+		}
+		msgClean, errClean := b.SendRichMessage(chatID, cleanRM, opts)
+		if errClean == nil {
+			rememberFileIDs(mediaRefs, msgClean)
+			return msgClean, nil
+		}
+		if RetryAfterSeconds(errClean) > 0 || IsMessageGoneError(errClean) {
+			return nil, errClean
+		}
+		err = errClean
+		rm = cleanRM
+	}
+
 	if isButtonUserError(err) {
 		safeRM := rm
 		safeRM.Html = replaceRichDevURLWithCallback(rm.Html)
@@ -758,6 +1002,7 @@ func SendRich(
 			}
 			markup = &safe
 		}
+		rewindRichMediaReaders(safeRM)
 		if len(safeRM.Media) > 0 || len(safeRM.Blocks) > 0 {
 			opts.RequestOpts.OverrideParams["rich_message"] = AttachableRichMessage{InputRichMessage: safeRM}
 		}
@@ -771,6 +1016,25 @@ func SendRich(
 		}
 		err = err2
 		rm = safeRM
+	}
+
+	if !hasRowBtns && markup != nil && len(markup.InlineKeyboard) > 0 && isButtonStyleError(err) {
+		plainMK := StripButtonStyles(*markup)
+		opts.ReplyMarkup = plainMK
+		markup = &plainMK
+		rewindRichMediaReaders(rm)
+		if len(rm.Media) > 0 || len(rm.Blocks) > 0 {
+			opts.RequestOpts.OverrideParams["rich_message"] = AttachableRichMessage{InputRichMessage: rm}
+		}
+		msgStyle, errStyle := b.SendRichMessage(chatID, rm, opts)
+		if errStyle == nil {
+			rememberFileIDs(mediaRefs, msgStyle)
+			return msgStyle, nil
+		}
+		if RetryAfterSeconds(errStyle) > 0 || IsMessageGoneError(errStyle) {
+			return nil, errStyle
+		}
+		err = errStyle
 	}
 
 	// Retry without embedded media while preserving inline links / rich buttons
@@ -822,7 +1086,7 @@ func SendRich(
 	}
 	plainHTML := richHTMLToLegacyHTML(rm.Html)
 	if strings.TrimSpace(plainHTML) == "" {
-		plainHTML = "✨"
+		plainHTML = IconText(nil, "brand")
 	}
 	return b.SendMessage(chatID, plainHTML, fallbackOpts)
 }
@@ -860,6 +1124,75 @@ func EditRichPreserveMedia(
 	mediaRefs ...string,
 ) (*gotgbot.Message, error) {
 	return editRichResult(b, msg, rm, markup, false, mediaRefs...)
+}
+
+// EditReplyMarkup updates only msg's attached inline keyboard without touching
+// RichMessage text/HTML so <tg-emoji> tags in message bodies remain intact during refreshes.
+func EditReplyMarkup(
+	b *gotgbot.Bot,
+	msg gotgbot.MaybeInaccessibleMessage,
+	markup gotgbot.InlineKeyboardMarkup,
+) error {
+	if b == nil || msg == nil || len(markup.InlineKeyboard) == 0 {
+		return nil
+	}
+	_, _, err := msg.EditReplyMarkup(b, &gotgbot.EditMessageReplyMarkupOpts{
+		ReplyMarkup: markup,
+	})
+	if err == nil || strings.Contains(err.Error(), "message is not modified") {
+		return nil
+	}
+	if RetryAfterSeconds(err) > 0 || IsMessageGoneError(err) || IsEditSupersededError(err) {
+		return err
+	}
+
+	curMK := markup
+	if ShouldFallbackCustomEmoji(err, "") {
+		curMK = StripButtonCustomEmojiIDs(curMK)
+		if _, _, cleanErr := msg.EditReplyMarkup(b, &gotgbot.EditMessageReplyMarkupOpts{
+			ReplyMarkup: curMK,
+		}); cleanErr == nil || strings.Contains(cleanErr.Error(), "message is not modified") {
+			return nil
+		} else if RetryAfterSeconds(cleanErr) > 0 || IsMessageGoneError(cleanErr) || IsEditSupersededError(cleanErr) {
+			return cleanErr
+		} else {
+			err = cleanErr
+		}
+	}
+
+	if isButtonUserError(err) {
+		curMK = replaceDevURLWithCallback(curMK)
+		if _, _, err2 := msg.EditReplyMarkup(b, &gotgbot.EditMessageReplyMarkupOpts{
+			ReplyMarkup: curMK,
+		}); err2 == nil || strings.Contains(err2.Error(), "message is not modified") {
+			return nil
+		} else if RetryAfterSeconds(err2) > 0 || IsMessageGoneError(err2) || IsEditSupersededError(err2) {
+			return err2
+		} else {
+			err = err2
+		}
+	}
+
+	if isButtonStyleError(err) {
+		curMK = StripButtonStyles(curMK)
+		if _, _, err3 := msg.EditReplyMarkup(b, &gotgbot.EditMessageReplyMarkupOpts{
+			ReplyMarkup: curMK,
+		}); err3 == nil || strings.Contains(err3.Error(), "message is not modified") {
+			return nil
+		} else {
+			return err3
+		}
+	}
+	return err
+}
+
+func isButtonStyleError(err error) bool {
+	if err == nil {
+		return false
+	}
+	low := strings.ToLower(err.Error())
+	return (strings.Contains(low, "button_") && strings.Contains(low, "style")) ||
+		strings.Contains(low, `unknown field "style"`)
 }
 
 func editRichResult(
@@ -902,6 +1235,29 @@ func editRichResult(
 		return nil, err
 	}
 
+	if ShouldFallbackCustomEmoji(err, rm.Html) {
+		rm.Html = StripCustomEmojiHTML(rm.Html)
+		markup = StripButtonCustomEmojiIDs(markup)
+		opts.RichMessage = &rm
+		if !hasRowBtns && len(markup.InlineKeyboard) > 0 {
+			opts.ReplyMarkup = markup
+		}
+		rewindRichMediaReaders(rm)
+		if len(rm.Media) > 0 || len(rm.Blocks) > 0 {
+			opts.RequestOpts.OverrideParams["rich_message"] = AttachableRichMessage{InputRichMessage: rm}
+		}
+		if editedClean, _, cleanErr := msg.EditText(b, opts); cleanErr == nil {
+			rememberFileIDs(mediaRefs, editedClean)
+			return editedClean, nil
+		} else if strings.Contains(cleanErr.Error(), "message is not modified") {
+			return editedClean, nil
+		} else if RetryAfterSeconds(cleanErr) > 0 || IsMessageGoneError(cleanErr) || IsEditSupersededError(cleanErr) {
+			return nil, cleanErr
+		} else {
+			err = cleanErr
+		}
+	}
+
 	if isButtonUserError(err) {
 		rm.Html = replaceRichDevURLWithCallback(rm.Html)
 		markup = replaceDevURLWithCallback(markup)
@@ -909,6 +1265,7 @@ func editRichResult(
 		if !hasRowBtns && len(markup.InlineKeyboard) > 0 {
 			opts.ReplyMarkup = markup
 		}
+		rewindRichMediaReaders(rm)
 		if len(rm.Media) > 0 || len(rm.Blocks) > 0 {
 			opts.RequestOpts.OverrideParams["rich_message"] = AttachableRichMessage{InputRichMessage: rm}
 		}

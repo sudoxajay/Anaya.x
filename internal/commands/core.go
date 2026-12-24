@@ -66,7 +66,7 @@ func (d *Deps) Start(b *gotgbot.Bot, ctx *ext.Context) error {
 	}
 
 	if chat.Type == "private" {
-		_, _ = keyboards.SendRich(b, chat.Id, keyboards.StartFollowupRichMessage(), nil, 0, nil)
+		_, _ = keyboards.SendRich(b, chat.Id, keyboards.StartFollowupRichMessageFor(d.Cfg), nil, 0, nil)
 		d.notifyStartLogger(b, user, args)
 	}
 	return ext.EndGroups
@@ -100,7 +100,7 @@ func (d *Deps) Guest(b *gotgbot.Bot, ctx *ext.Context) error {
 		allowed, reason := d.Guard.CheckAndTrack(guardCtx, ctx)
 		cancel()
 		if !allowed {
-			_ = keyboards.AnswerGuestQuote(b, d.Cfg, msg.GuestQueryId, "⛔ Access Restricted", keyboards.EscapeHTML(reason))
+			_ = keyboards.AnswerGuestQuote(b, d.Cfg, msg.GuestQueryId, "Access Restricted", keyboards.IconHTML(d.Cfg, "ban")+" "+keyboards.EscapeHTML(reason))
 			return ext.EndGroups
 		}
 	}
@@ -127,9 +127,9 @@ func (d *Deps) Guest(b *gotgbot.Bot, ctx *ext.Context) error {
 		err = keyboards.AnswerGuestHelp(b, d.Cfg, msg.GuestQueryId, 1)
 	case "lyrics":
 		if query == "" {
-			err = keyboards.AnswerGuestQuote(b, d.Cfg, msg.GuestQueryId, "📝 Lyrics Usage", "📝 <b>Usage:</b> <code>@"+keyboards.EscapeHTML(botUsername)+" lyrics &lt;song name&gt;</code>")
+			err = keyboards.AnswerGuestQuote(b, d.Cfg, msg.GuestQueryId, "Lyrics Usage", keyboards.IconHTML(d.Cfg, "lyrics")+" <b>Usage:</b> <code>@"+keyboards.EscapeHTML(botUsername)+" lyrics &lt;song name&gt;</code>")
 		} else if d.Music == nil {
-			err = keyboards.AnswerGuestQuote(b, d.Cfg, msg.GuestQueryId, "❌ Lyrics Unavailable", "Music service is initializing. Please try again shortly.")
+			err = keyboards.AnswerGuestQuote(b, d.Cfg, msg.GuestQueryId, "Lyrics Unavailable", keyboards.IconHTML(d.Cfg, "error")+" Music service is initializing. Please try again shortly.")
 		} else {
 			lCtx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 			var title, artist string
@@ -140,7 +140,7 @@ func (d *Deps) Guest(b *gotgbot.Bot, ctx *ext.Context) error {
 			res, lErr := d.Music.Lyrics(lCtx, query, title, artist)
 			cancel()
 			if lErr != nil || res == nil {
-				err = keyboards.AnswerGuestQuote(b, d.Cfg, msg.GuestQueryId, "❌ Lyrics Unavailable", "Could not find lyrics for <code>"+keyboards.EscapeHTML(query)+"</code>.")
+				err = keyboards.AnswerGuestQuote(b, d.Cfg, msg.GuestQueryId, "Lyrics Unavailable", keyboards.IconHTML(d.Cfg, "error")+" Could not find lyrics for <code>"+keyboards.EscapeHTML(query)+"</code>.")
 			} else {
 				err = keyboards.AnswerGuestLyrics(b, d.Cfg, msg.GuestQueryId, res.Title, res.Artist, res.Lyrics)
 			}
@@ -153,7 +153,7 @@ func (d *Deps) Guest(b *gotgbot.Bot, ctx *ext.Context) error {
 			tracks, rErr := d.Music.ResolveQuery(sCtx, query, false)
 			cancel()
 			if rErr != nil || len(tracks) == 0 {
-				err = keyboards.AnswerGuestQuote(b, d.Cfg, msg.GuestQueryId, "♫ Track Not Found", keyboards.TrackNotFoundHTML)
+				err = keyboards.AnswerGuestQuote(b, d.Cfg, msg.GuestQueryId, "Track Not Found", keyboards.TrackNotFoundQuoteHTML(d.Cfg))
 			} else {
 				err = keyboards.AnswerGuestSong(b, d.Cfg, msg.GuestQueryId, &tracks[0])
 			}
@@ -265,18 +265,18 @@ func (d *Deps) Ping(b *gotgbot.Bot, ctx *ext.Context) error {
 	msg := ctx.EffectiveMessage
 
 	t0 := time.Now()
-	sent, err := d.replyRichQuote(b, msg, "🏓 <i>Pinging services...</i>")
+	sent, err := d.replyRichQuote(b, msg, keyboards.IconHTML(d.Cfg, "ping")+" <i>Pinging services...</i>")
 	if err != nil {
 		return err
 	}
 	tgLatency := time.Since(t0).Round(time.Millisecond)
 
-	mongoStatus := "✅ OK"
+	mongoStatus := keyboards.IconText(d.Cfg, "ok") + " OK"
 	dbStart := time.Now()
 	if d.DB == nil {
-		mongoStatus = "⚠️ Disabled"
+		mongoStatus = keyboards.IconText(d.Cfg, "warn") + " Disabled"
 	} else if err := d.DB.Ping(bgCtx); err != nil {
-		mongoStatus = "❌ Error"
+		mongoStatus = keyboards.IconText(d.Cfg, "error") + " Error"
 	}
 	dbLatency := time.Since(dbStart).Round(time.Millisecond)
 
@@ -287,7 +287,8 @@ func (d *Deps) Ping(b *gotgbot.Bot, ctx *ext.Context) error {
 		apiOK = false
 	}
 
-	rm, mk := keyboards.PingRichCard(
+	rm, mk := keyboards.PingRichCardFor(
+		d.Cfg,
 		d.Cfg.BotName(),
 		tgLatency,
 		mongoStatus,
@@ -309,13 +310,13 @@ func (d *Deps) Stats(b *gotgbot.Bot, ctx *ext.Context) error {
 	}
 	msg := ctx.EffectiveMessage
 	if d.DB == nil {
-		_, _ = d.replyActionQuote(b, msg, "⚠️ MongoDB is not connected.")
+		_, _ = d.replyActionQuote(b, msg, keyboards.IconHTML(d.Cfg, "warn")+" MongoDB is not connected.")
 		return ext.EndGroups
 	}
 
 	st, err := d.DB.GetStats(bgCtx)
 	if err != nil {
-		_, _ = d.replyRichCard(b, msg, "❌ Stats Error", "<blockquote><p><code>"+keyboards.EscapeHTML(keyboards.SanitizeUserError(err))+"</code></p></blockquote>", d.Cfg.BotName())
+		_, _ = d.replyRichCardIcon(b, msg, "error", "Stats Error", "<blockquote><p><code>"+keyboards.EscapeHTML(keyboards.SanitizeUserError(err))+"</code></p></blockquote>", d.Cfg.BotName())
 		return ext.EndGroups
 	}
 
@@ -323,7 +324,7 @@ func (d *Deps) Stats(b *gotgbot.Bot, ctx *ext.Context) error {
 	runtime.ReadMemStats(&mem)
 	ramMB := float64(mem.Alloc) / (1024 * 1024)
 
-	rm, mk := keyboards.StatsRichCard(d.Cfg.BotName(), st.Users, st.Chats, st.TotalPlays, len(d.Voice.ActiveCalls()), st.GBannedUsers, st.BlacklistedChats, ramMB)
+	rm, mk := keyboards.StatsRichCardFor(d.Cfg, d.Cfg.BotName(), st.Users, st.Chats, st.TotalPlays, len(d.Voice.ActiveCalls()), st.GBannedUsers, st.BlacklistedChats, ramMB)
 	_, _ = d.replyRich(b, msg, rm, nil, &mk)
 	return ext.EndGroups
 }
@@ -345,7 +346,7 @@ func (d *Deps) ID(b *gotgbot.Bot, ctx *ext.Context) error {
 	if msg.ReplyToMessage != nil && msg.ReplyToMessage.From != nil {
 		repliedID = msg.ReplyToMessage.From.Id
 	}
-	rm, mk := keyboards.IDRichCard(d.Cfg.BotName(), user.Id, chat.Id, repliedID)
+	rm, mk := keyboards.IDRichCardFor(d.Cfg, d.Cfg.BotName(), user.Id, chat.Id, repliedID)
 	_, _ = d.replyRich(b, msg, rm, nil, &mk)
 	return ext.EndGroups
 }
@@ -372,7 +373,7 @@ func (d *Deps) Info(b *gotgbot.Bot, ctx *ext.Context) error {
 		role = "Sudo"
 	}
 
-	rm, mk := keyboards.InfoRichCard(d.Cfg.BotName(), target.Id, target.FirstName, target.Username, role)
+	rm, mk := keyboards.InfoRichCardFor(d.Cfg, d.Cfg.BotName(), target.Id, target.FirstName, target.Username, role)
 	_, _ = d.replyRich(b, msg, rm, nil, &mk)
 	return ext.EndGroups
 }
@@ -394,10 +395,10 @@ func (d *Deps) LoggerToggle(b *gotgbot.Bot, ctx *ext.Context) error {
 	}
 	enabled := arg == "on"
 	if err := d.DB.SetChatLogging(bgCtx, ctx.EffectiveChat.Id, enabled); err != nil {
-		_, _ = d.replyRichCard(b, msg, "❌ Error", "<blockquote><p><code>"+keyboards.EscapeHTML(err.Error())+"</code></p></blockquote>", d.Cfg.BotName())
+		_, _ = d.replyRichCardIcon(b, msg, "error", "Error", "<blockquote><p><code>"+keyboards.EscapeHTML(err.Error())+"</code></p></blockquote>", d.Cfg.BotName())
 		return ext.EndGroups
 	}
-	_, _ = d.replyActionQuote(b, msg, fmt.Sprintf("📜 Chat play logging set to <b>%s</b>.", strings.ToUpper(arg)))
+	_, _ = d.replyActionQuote(b, msg, fmt.Sprintf("%s Chat play logging set to <b>%s</b>.", keyboards.IconHTML(d.Cfg, "logs"), strings.ToUpper(arg)))
 	return ext.EndGroups
 }
 
@@ -408,13 +409,13 @@ func (d *Deps) Logs(b *gotgbot.Bot, ctx *ext.Context) error {
 		return ext.EndGroups
 	}
 	if !d.Guard.IsSudo(bgCtx, ctx.EffectiveUser.Id) {
-		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, "⛔ Sudo permission required.")
+		_, _ = d.replyActionQuote(b, ctx.EffectiveMessage, keyboards.IconHTML(d.Cfg, "ban")+" Sudo permission required.")
 		return ext.EndGroups
 	}
 	logPath := d.Cfg.LogDir + "/anayamusic.log"
 	data, err := os.ReadFile(logPath)
 	if err != nil {
-		_, _ = d.replyRichCard(b, ctx.EffectiveMessage, "❌ Log Read Error", "<blockquote><p><code>"+keyboards.EscapeHTML(err.Error())+"</code></p></blockquote>", d.Cfg.BotName())
+		_, _ = d.replyRichCardIcon(b, ctx.EffectiveMessage, "error", "Log Read Error", "<blockquote><p><code>"+keyboards.EscapeHTML(err.Error())+"</code></p></blockquote>", d.Cfg.BotName())
 		return ext.EndGroups
 	}
 	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
@@ -426,6 +427,6 @@ func (d *Deps) Logs(b *gotgbot.Bot, ctx *ext.Context) error {
 		out = out[len(out)-6000:]
 	}
 	body := fmt.Sprintf("<details open>\n<summary>Latest %d log lines</summary>\n<pre><code class=\"language-json\">%s</code></pre>\n</details>", len(lines), keyboards.EscapeHTML(out))
-	_, _ = d.replyRichCard(b, ctx.EffectiveMessage, "📜 Recent Structured Logs", body, d.Cfg.BotName())
+	_, _ = d.replyRichCardIcon(b, ctx.EffectiveMessage, "logs", "Recent Structured Logs", body, d.Cfg.BotName())
 	return ext.EndGroups
 }

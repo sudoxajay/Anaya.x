@@ -48,7 +48,6 @@ func Register(d *ext.Dispatcher, cmd *commands.Deps, cb *callbacks.Handler) {
 	addCmd("next", cmd.Skip)
 	addCmd("askip", cmd.AutoplaySkip)
 	addCmd("queue", cmd.Queue)
-	addCmd("q", cmd.Queue)
 	addCmd("clearqueue", cmd.ClearQueue)
 	addCmd("shuffle", cmd.Shuffle)
 	addCmd("seek", cmd.Seek)
@@ -61,7 +60,6 @@ func Register(d *ext.Dispatcher, cmd *commands.Deps, cb *callbacks.Handler) {
 	addCmd("search", cmd.Search)
 	addCmd("yt", cmd.Search)
 	addCmd("thumb", cmd.Thumb)
-	addCmd("extract", cmd.Extract)
 
 	// Auth, Admin & Moderation
 	addCmd("auth", cmd.Auth)
@@ -83,28 +81,11 @@ func Register(d *ext.Dispatcher, cmd *commands.Deps, cb *callbacks.Handler) {
 	addCmd("gbanned", cmd.GBanned)
 	addCmd("addsudo", cmd.AddSudo)
 	addCmd("delsudo", cmd.DelSudo)
-	addCmd("admins", cmd.Admins)
-	addCmd("chatinfo", cmd.ChatInfo)
 
-	// Extras & Games
-	addCmd("gpt", cmd.GPT)
-	addCmd("ask", cmd.GPT)
-	addCmd("stickerid", cmd.StickerID)
-	addCmd("getsticker", cmd.StickerID)
+	// Group Tagging
 	addCmd("tagall", cmd.TagAll)
 	addCmd("all", cmd.TagAll)
 	addCmd("cancel", cmd.CancelTagAll)
-	addCmd("font", cmd.Font)
-	addCmd("hashtag", cmd.Hashtag)
-	addCmd("dice", cmd.Dice("🎲"))
-	addCmd("dart", cmd.Dice("🎯"))
-	addCmd("bowling", cmd.Dice("🎳"))
-	addCmd("slot", cmd.Dice("🎰"))
-	addCmd("coin", cmd.Coin)
-	addCmd("hug", cmd.Action("hugs", "🫂"))
-	addCmd("pat", cmd.Action("pats", "🫶"))
-	addCmd("slap", cmd.Action("slaps", "👋"))
-	addCmd("kiss", cmd.Action("kisses", "😘"))
 
 	// Inline button callbacks
 	d.AddHandler(handlers.NewCallback(func(_ *gotgbot.CallbackQuery) bool {

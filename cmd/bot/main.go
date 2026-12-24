@@ -71,12 +71,14 @@ func main() {
 
 	anayaClient := music.NewAnayaClient(cfg.AnayaAPIBase, cfg.AnayaAPIBackup, cfg.AnayaAPIKey, cfg.HTTPTimeout, cfg.DownloadTimeout)
 	musicSvc := music.NewService(anayaClient, cache, cfg.DownloadDir, cfg.MaxConcurrentDownloads, logger)
+	musicSvc.SetAutoplayAI(music.NewAutoplayAI(cfg.OpenAIAPIKey, cfg.OpenAIBaseURL, cfg.OpenAIModel))
 
 	voiceMgr, err := voice.NewManager(cfg, logger)
 	if err != nil {
 		logger.Error("voice manager initialization failed", "error", err)
 		os.Exit(1)
 	}
+	anayaClient.SetFFmpegPath(cfg.FFmpegPath)
 
 	app, err := bot.New(ctx, cfg, db, musicSvc, voiceMgr, logger)
 	if err != nil {

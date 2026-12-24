@@ -1,0 +1,550 @@
+{
+  "slots": {
+    "brand": {
+      "icon": "✦",
+      "emoji_id": "5172834782823842584",
+      "alt": "✨",
+      "description": "Brand sparkle / welcome / extracted / stop footer"
+    },
+    "bolt": {
+      "icon": "⌁",
+      "emoji_id": "5085022089103016925",
+      "alt": "⚡",
+      "description": "Tagline / speed / Telegram API / HD quality"
+    },
+    "music": {
+      "icon": "♪",
+      "emoji_id": "6050914707320083722",
+      "alt": "🎵",
+      "description": "Music note / track title / playback"
+    },
+    "notes": {
+      "icon": "♫",
+      "emoji_id": "5172447776205702031",
+      "alt": "🎶",
+      "description": "Queue / total plays / guest song card"
+    },
+    "headphones": {
+      "icon": "◉",
+      "emoji_id": "6007938409857815902",
+      "alt": "🎧",
+      "description": "Start greeting / song downloader / listening room"
+    },
+    "play": {
+      "icon": "▸",
+      "emoji_id": "5870921127685001066",
+      "alt": "▶️",
+      "description": "Playing / stream resumed"
+    },
+    "pause": {
+      "icon": "❚❚",
+      "emoji_id": "5807945302124012062",
+      "alt": "⏸️",
+      "description": "Paused badge / stream paused"
+    },
+    "skip": {
+      "icon": "‣‣",
+      "emoji_id": "5807822289965684750",
+      "alt": "⏭️",
+      "description": "Skipped / queue finished"
+    },
+    "stop": {
+      "icon": "■",
+      "emoji_id": "5807622114424924272",
+      "alt": "⏹️",
+      "description": "Playback stopped / cancelled"
+    },
+    "muted": {
+      "icon": "⊘",
+      "emoji_id": "5870681133502435302",
+      "alt": "🔇",
+      "description": "Voice chat inactive or ended"
+    },
+    "loop": {
+      "icon": "↻",
+      "emoji_id": "6005843436479975944",
+      "alt": "🔁",
+      "description": "Loop mode / autoplay"
+    },
+    "shuffle": {
+      "icon": "⇄",
+      "emoji_id": "5807880911974308745",
+      "alt": "🔀",
+      "description": "Shuffle queue"
+    },
+    "seek": {
+      "icon": "»",
+      "emoji_id": "",
+      "alt": "⏩",
+      "description": "Seek forward / back"
+    },
+    "queue_add": {
+      "icon": "+",
+      "emoji_id": "5807642902066634351",
+      "alt": "➕",
+      "description": "Added to queue"
+    },
+    "empty": {
+      "icon": "∅",
+      "emoji_id": "",
+      "alt": "📭",
+      "description": "Empty queue"
+    },
+    "search": {
+      "icon": "⌕",
+      "emoji_id": "5429571366384842791",
+      "alt": "🔍",
+      "description": "Search query / results"
+    },
+    "time": {
+      "icon": "◷",
+      "emoji_id": "",
+      "alt": "⏱️",
+      "description": "Duration / uptime / timestamp"
+    },
+    "ping": {
+      "icon": "◈",
+      "emoji_id": "5269563867305879894",
+      "alt": "🏓",
+      "description": "Ping latency check"
+    },
+    "stats": {
+      "icon": "▦",
+      "emoji_id": "5870930636742595124",
+      "alt": "📊",
+      "description": "Live stats card"
+    },
+    "db": {
+      "icon": "❖",
+      "emoji_id": "5898010577342566029",
+      "alt": "🍃",
+      "description": "MongoDB status"
+    },
+    "speaker": {
+      "icon": "◎",
+      "emoji_id": "5890997763331591703",
+      "alt": "🔊",
+      "description": "Voice engine / active VCs"
+    },
+    "cpu": {
+      "icon": "▣",
+      "emoji_id": "6023843687367190257",
+      "alt": "💾",
+      "description": "Goroutines / Go heap memory"
+    },
+    "users": {
+      "icon": "◈",
+      "emoji_id": "6021690418398239007",
+      "alt": "👥",
+      "description": "Users / group tools / chat info"
+    },
+    "user": {
+      "icon": "•",
+      "emoji_id": "6024039683904772353",
+      "alt": "👤",
+      "description": "User profile / member / requester"
+    },
+    "chat": {
+      "icon": "◈",
+      "emoji_id": "6019107055699236857",
+      "alt": "💬",
+      "description": "Groups / chats"
+    },
+    "id": {
+      "icon": "#",
+      "emoji_id": "",
+      "alt": "🆔",
+      "description": "Telegram IDs / File ID"
+    },
+    "tag": {
+      "icon": "#",
+      "emoji_id": "",
+      "alt": "🏷️",
+      "description": "Title / payload / hashtags"
+    },
+    "name": {
+      "icon": "▪",
+      "emoji_id": "5409127373595487294",
+      "alt": "📛",
+      "description": "Display name row"
+    },
+    "link": {
+      "icon": "↗",
+      "emoji_id": "6021344879689341042",
+      "alt": "🔗",
+      "description": "Username / support / extract link"
+    },
+    "globe": {
+      "icon": "◎",
+      "emoji_id": "5870718740236079262",
+      "alt": "🌐",
+      "description": "Platform / language"
+    },
+    "shield": {
+      "icon": "❖",
+      "emoji_id": "",
+      "alt": "🛡️",
+      "description": "Admin / role / permission"
+    },
+    "crown": {
+      "icon": "♛",
+      "emoji_id": "6021428854889913572",
+      "alt": "👑",
+      "description": "Group admins / VIP / sudo"
+    },
+    "key": {
+      "icon": "⚿",
+      "emoji_id": "6019290828759898301",
+      "alt": "🔑",
+      "description": "Authorized users"
+    },
+    "settings": {
+      "icon": "⚙",
+      "emoji_id": "",
+      "alt": "🎛️",
+      "description": "Play mode / config"
+    },
+    "ok": {
+      "icon": "✓",
+      "emoji_id": "6019175208240289774",
+      "alt": "✅",
+      "description": "Success / online / ready"
+    },
+    "warn": {
+      "icon": "△",
+      "emoji_id": "",
+      "alt": "⚠️",
+      "description": "Warning / pending / disabled"
+    },
+    "error": {
+      "icon": "✕",
+      "emoji_id": "5807692706507399432",
+      "alt": "❌",
+      "description": "Error / failed"
+    },
+    "ban": {
+      "icon": "⊘",
+      "emoji_id": "5258318620722733379",
+      "alt": "🚫",
+      "description": "Blacklisted / blocked / gban / access restricted"
+    },
+    "trash": {
+      "icon": "✕",
+      "emoji_id": "",
+      "alt": "🗑️",
+      "description": "Removed auth / sudo"
+    },
+    "broom": {
+      "icon": "⌫",
+      "emoji_id": "5870977305857232786",
+      "alt": "🧹",
+      "description": "Clear queue"
+    },
+    "reload": {
+      "icon": "↻",
+      "emoji_id": "",
+      "alt": "♻️",
+      "description": "Reload admins / config"
+    },
+    "broadcast": {
+      "icon": "⌁",
+      "emoji_id": "5771868281212245617",
+      "alt": "📢",
+      "description": "Channel play / broadcast / tagall"
+    },
+    "logs": {
+      "icon": "≡",
+      "emoji_id": "6021454607513819417",
+      "alt": "📜",
+      "description": "Logging / structured logs"
+    },
+    "lyrics": {
+      "icon": "✎",
+      "emoji_id": "5258331647358540449",
+      "alt": "📝",
+      "description": "Lyrics card / usage"
+    },
+    "art": {
+      "icon": "▣",
+      "emoji_id": "",
+      "alt": "🖼️",
+      "description": "Track artwork / thumbnail"
+    },
+    "playlist": {
+      "icon": "◎",
+      "emoji_id": "6024086962904766974",
+      "alt": "📀",
+      "description": "Playlist tracks queued"
+    },
+    "mic": {
+      "icon": "◈",
+      "emoji_id": "5260652149469094137",
+      "alt": "🎤",
+      "description": "Artist name"
+    },
+    "ai": {
+      "icon": "◈",
+      "emoji_id": "5870531058755178453",
+      "alt": "🤖",
+      "description": "AI GPT / bot group membership log"
+    },
+    "sticker": {
+      "icon": "◈",
+      "emoji_id": "6024065724291488135",
+      "alt": "🧩",
+      "description": "Sticker metadata / pack"
+    },
+    "font": {
+      "icon": "Aa",
+      "emoji_id": "",
+      "alt": "🔤",
+      "description": "Stylized fonts"
+    },
+    "game": {
+      "icon": "✦",
+      "emoji_id": "6023852878597200124",
+      "alt": "🎮",
+      "description": "Mini games / coin / fun"
+    },
+    "rocket": {
+      "icon": "▸",
+      "emoji_id": "6113661069958323609",
+      "alt": "🚀",
+      "description": "PM start logger"
+    },
+    "gem": {
+      "icon": "◆",
+      "emoji_id": "5280962371207077415",
+      "alt": "💎",
+      "description": "Telegram Premium indicator"
+    },
+    "wait": {
+      "icon": "◌",
+      "emoji_id": "5807879906951960923",
+      "alt": "⏳",
+      "description": "Loading track"
+    },
+    "reply": {
+      "icon": "↳",
+      "emoji_id": "5807679830195444280",
+      "alt": "↩️",
+      "description": "Replied user ID"
+    },
+    "hug": {
+      "icon": "♡",
+      "emoji_id": "5409132617750555920",
+      "alt": "🫂",
+      "description": "Action /hug"
+    },
+    "pat": {
+      "icon": "✧",
+      "emoji_id": "4902326682980975467",
+      "alt": "🫶",
+      "description": "Action /pat"
+    },
+    "slap": {
+      "icon": "⌁",
+      "emoji_id": "4918354603281482671",
+      "alt": "👋",
+      "description": "Action /slap"
+    },
+    "kiss": {
+      "icon": "♥",
+      "emoji_id": "6113952315985631461",
+      "alt": "😘",
+      "description": "Action /kiss"
+    },
+    "btn_add_group": {
+      "icon": "+",
+      "emoji_id": "5807642902066634351",
+      "alt": "➕",
+      "description": "Button: Add Me in your Group"
+    },
+    "btn_room": {
+      "icon": "◉",
+      "emoji_id": "6007938409857815902",
+      "alt": "🎧",
+      "description": "Button: Listening Room / Go VC-LESS"
+    },
+    "btn_updates": {
+      "icon": "⌁",
+      "emoji_id": "5771868281212245617",
+      "alt": "📢",
+      "description": "Button: Updates"
+    },
+    "btn_support": {
+      "icon": "◈",
+      "emoji_id": "6019107055699236857",
+      "alt": "💬",
+      "description": "Button: Support"
+    },
+    "btn_dev": {
+      "icon": "♛",
+      "emoji_id": "6021428854889913572",
+      "alt": "👑",
+      "description": "Button: Developer"
+    },
+    "btn_source": {
+      "icon": "✦",
+      "emoji_id": "6019168392127190964",
+      "alt": "💻",
+      "description": "Button: Source Code"
+    },
+    "btn_help": {
+      "icon": "≡",
+      "emoji_id": "6021544101747366254",
+      "alt": "📖",
+      "description": "Button: Help & Commands"
+    },
+    "btn_play": {
+      "icon": "▷",
+      "emoji_id": "5870921127685001066",
+      "alt": "▶️",
+      "description": "Button: Play / Resume"
+    },
+    "btn_pause": {
+      "icon": "ɪɪ",
+      "emoji_id": "5807945302124012062",
+      "alt": "⏸️",
+      "description": "Button: Pause"
+    },
+    "btn_skip": {
+      "icon": "‣‣ɪ",
+      "emoji_id": "5807822289965684750",
+      "alt": "⏭️",
+      "description": "Button: Skip"
+    },
+    "btn_stop": {
+      "icon": "▢",
+      "emoji_id": "5807622114424924272",
+      "alt": "⏹️",
+      "description": "Button: Stop"
+    },
+    "btn_prev": {
+      "icon": "<",
+      "emoji_id": "",
+      "alt": "◀️",
+      "description": "Button: Previous"
+    },
+    "btn_next": {
+      "icon": ">",
+      "emoji_id": "",
+      "alt": "▶️",
+      "description": "Button: Next"
+    },
+    "btn_autoplay": {
+      "icon": "↻",
+      "emoji_id": "6005843436479975944",
+      "alt": "🔁",
+      "description": "Button: Autoplay"
+    },
+    "btn_shuffle": {
+      "icon": "⇄",
+      "emoji_id": "5807880911974308745",
+      "alt": "🔀",
+      "description": "Button: Shuffle"
+    },
+    "btn_queue": {
+      "icon": "♫",
+      "emoji_id": "5172447776205702031",
+      "alt": "🎶",
+      "description": "Button: Queue"
+    },
+    "btn_lyrics": {
+      "icon": "✎",
+      "emoji_id": "5258331647358540449",
+      "alt": "📝",
+      "description": "Button: Lyrics"
+    },
+    "btn_clear": {
+      "icon": "⌫",
+      "emoji_id": "5870977305857232786",
+      "alt": "🧹",
+      "description": "Button: Clear Queue"
+    },
+    "btn_close": {
+      "icon": "✕",
+      "emoji_id": "5807692706507399432",
+      "alt": "❌",
+      "description": "Button: Close / Exit"
+    },
+    "btn_copy": {
+      "icon": "▣",
+      "emoji_id": "6021435576513730578",
+      "alt": "📋",
+      "description": "Button: Copy"
+    },
+    "btn_refresh": {
+      "icon": "↻",
+      "emoji_id": "5807492110059838726",
+      "alt": "🔄",
+      "description": "Button: Refresh"
+    },
+    "btn_stats": {
+      "icon": "▦",
+      "emoji_id": "5870930636742595124",
+      "alt": "📊",
+      "description": "Button: Live Stats"
+    },
+    "btn_ping": {
+      "icon": "◈",
+      "emoji_id": "5269563867305879894",
+      "alt": "🏓",
+      "description": "Button: Ping"
+    },
+    "btn_profile": {
+      "icon": "•",
+      "emoji_id": "6024039683904772353",
+      "alt": "👤",
+      "description": "Button: Profile"
+    },
+    "btn_id": {
+      "icon": "#",
+      "emoji_id": "",
+      "alt": "🆔",
+      "description": "Button: Show IDs"
+    },
+    "btn_admins": {
+      "icon": "♛",
+      "emoji_id": "",
+      "alt": "🛡️",
+      "description": "Button: Admins"
+    },
+    "btn_chatinfo": {
+      "icon": "◈",
+      "emoji_id": "6019107055699236857",
+      "alt": "💬",
+      "description": "Button: Chat Info"
+    },
+    "btn_back": {
+      "icon": "←",
+      "emoji_id": "5807899225714858124",
+      "alt": "⬅️",
+      "description": "Button: Back"
+    },
+    "btn_home": {
+      "icon": "⌂",
+      "emoji_id": "6023896773162967617",
+      "alt": "🏠",
+      "description": "Button: Home"
+    },
+    "btn_share": {
+      "icon": "↗",
+      "emoji_id": "6021773809483258483",
+      "alt": "📤",
+      "description": "Button: Share"
+    },
+    "btn_open": {
+      "icon": "↗",
+      "emoji_id": "6021344879689341042",
+      "alt": "🔗",
+      "description": "Button: Open Link / Group"
+    },
+    "btn_download": {
+      "icon": "♪",
+      "emoji_id": "6050914707320083722",
+      "alt": "🎵",
+      "description": "Button: Get MP3 in PM"
+    }
+  }
+}

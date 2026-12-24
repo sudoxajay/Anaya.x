@@ -35,9 +35,18 @@ type AnayaClient struct {
 	primaryURL     string
 	backupURL      string
 	apiKey         string
+	ffmpegPath     string
 	httpClient     *http.Client
 	downloadClient *http.Client
 	cooldown       cooldownTracker
+}
+
+// SetFFmpegPath wires the configured FFmpeg binary into download validation so a
+// video request that returns an audio-only payload is detected and retried.
+func (c *AnayaClient) SetFFmpegPath(path string) {
+	if c != nil {
+		c.ffmpegPath = strings.TrimSpace(path)
+	}
 }
 
 // NewAnayaClient initializes an ANAYA Music API client with dedicated timeouts and pooled keep-alive transport.
@@ -98,7 +107,7 @@ func (c *AnayaClient) healthOne(ctx context.Context, base string) error {
 	req.Header.Set("User-Agent", "AnayaMusicBot-Go/1.0")
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return err
+		return redactURLError(err)
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	resp.Body.Close()
@@ -260,7 +269,7 @@ func (c *AnayaClient) ExtractPlatform(ctx context.Context, targetURL string) (*T
 		return nil, errors.New("anaya platform extract returned unsuccessful response")
 	}
 	dlURL := payload.DownloadURL
-	if strings.HasPrefix(dlURL, "/") {
+	if strings.HasPrefix(dlURL, "/") && !strings.HasPrefix(dlURL, "//") {
 		dlURL = strings.TrimRight(base, "/") + dlURL
 		if !strings.Contains(dlURL, "api_key=") && !strings.Contains(dlURL, "key=") {
 			sep := "?"
@@ -402,10 +411,7 @@ func (c *AnayaClient) DownloadToFile(ctx context.Context, track *Track, isVideo 
 	}
 	destPath := filepath.Join(destDir, fileID+ext)
 
-	candidates := make([]string, 0, 6)
-	if track.DirectURL != "" {
-		candidates = append(candidates, track.DirectURL)
-	}
+	candidates := make([]string, 0, 7)
 	query := track.ID
 	if query == "" {
 		query = track.URL
@@ -415,8 +421,13 @@ func (c *AnayaClient) DownloadToFile(ctx context.Context, track *Track, isVideo 
 	}
 	for _, base := range c.baseURLs() {
 		if track.ID != "" {
-			candidates = append(candidates, c.StreamURL(base, track.ID, isVideo, ""))
-			if !isVideo {
+			if isVideo {
+				// itag 18 is a progressive 360p mp4 (audio+video) and is the most
+				// reliable input for the VP8/Opus VC pipeline.
+				candidates = append(candidates, c.StreamURL(base, track.ID, true, "18"))
+				candidates = append(candidates, c.StreamURL(base, track.ID, true, ""))
+			} else {
+				candidates = append(candidates, c.StreamURL(base, track.ID, false, ""))
 				candidates = append(candidates, c.MusicBotPlayURL(base, track.ID))
 			}
 		}
@@ -424,13 +435,36 @@ func (c *AnayaClient) DownloadToFile(ctx context.Context, track *Track, isVideo 
 			candidates = append(candidates, c.DownloadURL(base, query, isVideo))
 		}
 	}
+	// A DirectURL from /api/platform/extract may be audio-only even on a video
+	// request, so it goes last for video and is validated before being cached.
+	if track.DirectURL != "" {
+		if isVideo {
+			candidates = append(candidates, track.DirectURL)
+		} else {
+			candidates = append([]string{track.DirectURL}, candidates...)
+		}
+	}
 
-	return downloadFromCandidates(ctx, c.downloadClient, candidates, destPath, "anaya", &c.cooldown)
+	var validate func(string) error
+	if isVideo {
+		ffmpegPath := c.ffmpegPath
+		if ffmpegPath == "" {
+			ffmpegPath = "ffmpeg"
+		}
+		validate = func(path string) error { return VerifyVideoStream(path, ffmpegPath) }
+	}
+	return downloadFromCandidates(ctx, c.downloadClient, candidates, destPath, "anaya", &c.cooldown, validate)
 }
 
 func (c *AnayaClient) getBytesWithFailover(ctx context.Context, path string, params url.Values) (string, []byte, error) {
-	var lastErr error
+	var lastErr, authErr error
 	for _, base := range c.baseURLs() {
+		if err := ctx.Err(); err != nil {
+			if authErr != nil {
+				return "", nil, authErr
+			}
+			return "", nil, err
+		}
 		u, err := url.Parse(base + path)
 		if err != nil {
 			lastErr = err
@@ -454,6 +488,12 @@ func (c *AnayaClient) getBytesWithFailover(ctx context.Context, path string, par
 		if errors.As(err, &rl) {
 			return "", nil, err
 		}
+		if authErr == nil && IsConfigOrAuthError(err) {
+			authErr = err
+		}
+	}
+	if authErr != nil {
+		return "", nil, authErr
 	}
 	if lastErr == nil {
 		return "", nil, errors.New("anaya API base URL not configured")
@@ -612,6 +652,15 @@ type Service struct {
 	downloadDir string
 	sem         chan struct{}
 	logger      *slog.Logger
+	autoplayAI  *AutoplayAI
+}
+
+// SetAutoplayAI attaches an optional OpenAI-compatible curator that suggests search queries
+// for autoplay. Disabled when ai is nil.
+func (s *Service) SetAutoplayAI(ai *AutoplayAI) {
+	if s != nil {
+		s.autoplayAI = ai
+	}
 }
 
 // NewService constructs a unified ANAYA music provider service.
@@ -753,6 +802,32 @@ func (s *Service) Search(ctx context.Context, query string, limit int) ([]Track,
 	return tracks, nil
 }
 
+// SearchVideos queries public YouTube video results (sp=EgIQAQ==) so /vplay receives
+// real moving music videos instead of static square album-cover tracks.
+func (s *Service) SearchVideos(ctx context.Context, query string, limit int) ([]Track, error) {
+	trimmed := strings.TrimSpace(query)
+	if trimmed == "" {
+		return nil, errors.New("empty video query")
+	}
+	if limit <= 0 {
+		limit = 5
+	}
+	key := fmt.Sprintf("search_video:%d:%s", limit, strings.ToLower(trimmed))
+	if cached, ok := s.cache.GetSearch(key); ok {
+		return cached, nil
+	}
+	client := sharedVideoSearchClient
+	if s.anaya != nil && s.anaya.httpClient != nil {
+		client = s.anaya.httpClient
+	}
+	tracks, err := searchYouTubeVideos(ctx, client, trimmed, limit)
+	if err != nil {
+		return nil, fmt.Errorf("youtube video search: %w", err)
+	}
+	s.cache.SetSearch(key, tracks)
+	return tracks, nil
+}
+
 func trackFileCacheKey(track *Track, isVideo bool) string {
 	if track == nil {
 		return ""
@@ -795,15 +870,24 @@ func (s *Service) DownloadTrack(ctx context.Context, track *Track, isVideo bool)
 	}
 
 	// Instant disk cache reuse (even across bot restarts) when a valid downloaded file already exists.
+	// Keep video and audio cache entries isolated so audio-only files are never served for video requests.
 	if safeID := sanitizeFilename(keyID); s.downloadDir != "" && safeID != "" {
-		ext := ".mp3"
+		var candidates []string
 		if isVideo {
-			ext = ".mp4"
+			for _, ext := range []string{".mp4", ".webm", ".mkv"} {
+				candidates = append(candidates, safeID+ext)
+			}
+		} else {
+			for _, ext := range []string{".mp3", ".m4a", ".ogg"} {
+				candidates = append(candidates, safeID+ext)
+			}
 		}
-		candidate := filepath.Join(s.downloadDir, safeID+ext)
-		if info, err := os.Stat(candidate); err == nil && info.Size() >= 1024 {
-			s.cache.SetFile(cacheKey, candidate)
-			return candidate, "cache", nil
+		for _, name := range candidates {
+			candidate := filepath.Join(s.downloadDir, name)
+			if info, err := os.Stat(candidate); err == nil && info.Size() >= 1024 {
+				s.cache.SetFile(cacheKey, candidate)
+				return candidate, "cache", nil
+			}
 		}
 	}
 
@@ -974,7 +1058,9 @@ func (s *Service) FindRelatedCandidatesHinted(
 		if cand.DurationSec > 0 && cand.DurationSec < minDur {
 			return "too_short"
 		}
-		if cand.DurationSec > 660 && seed.DurationSec <= 480 {
+		// Autoplay is a song radio, not a long-form mix/podcast radio. Keep a
+		// hard ceiling even when the seed itself is a compilation or listening party.
+		if cand.DurationSec > 660 {
 			return "too_long"
 		}
 		if promoShortRe.MatchString(cand.Title) {
@@ -1084,7 +1170,7 @@ func (s *Service) FindRelatedCandidatesHinted(
 	}
 	stratCtx, stratCancel := context.WithCancel(ctx)
 	defer stratCancel()
-	outCh := make(chan stratOut, 5)
+	outCh := make(chan stratOut, 6)
 	launched := 0
 	if s.anaya.Enabled() && ytIDRegex.MatchString(seed.ID) {
 		launched++
@@ -1152,8 +1238,25 @@ func (s *Service) FindRelatedCandidatesHinted(
 			}()
 		}
 	}
+	if s.autoplayAI != nil {
+		// Run AI query generation in parallel instead of blocking radio mix or search.
+		launched++
+		go func() {
+			aiCtx, aiCancel := context.WithTimeout(stratCtx, 2500*time.Millisecond)
+			aiQs, _ := s.autoplayAI.Queries(aiCtx, *seed, seedVibe, hints)
+			aiCancel()
+			if len(aiQs) == 0 || stratCtx.Err() != nil {
+				outCh <- stratOut{idx: 5, tracks: nil}
+				return
+			}
+			qCtx, qCancel := context.WithTimeout(stratCtx, 4*time.Second)
+			tracks, _ := s.Search(qCtx, aiQs[0], 15)
+			qCancel()
+			outCh <- stratOut{idx: 5, tracks: tracks}
+		}()
+	}
 
-	var strat [5][]Track
+	var strat [6][]Track
 	var graceC <-chan time.Time
 	mixLaunched := s.anaya.Enabled() && ytIDRegex.MatchString(seed.ID)
 	mixDone := !mixLaunched

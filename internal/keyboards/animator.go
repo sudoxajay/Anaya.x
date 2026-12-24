@@ -63,15 +63,15 @@ func NewColorAnimator(interval, ttl time.Duration) *ColorAnimator {
 	}
 }
 
-// StartColorAnimation begins or updates the 3-second color cycle for msg in DefaultAnimator.
+// StartColorAnimation is intentionally a no-op so sent cards keep static button colors
+// without background editMessageText calls that downgrade custom <tg-emoji> icons in groups.
 func StartColorAnimation(
-	b *gotgbot.Bot,
-	msg *gotgbot.Message,
-	rm gotgbot.InputRichMessage,
-	markup gotgbot.InlineKeyboardMarkup,
-	mediaRefs ...string,
+	_ *gotgbot.Bot,
+	_ *gotgbot.Message,
+	_ gotgbot.InputRichMessage,
+	_ gotgbot.InlineKeyboardMarkup,
+	_ ...string,
 ) {
-	DefaultAnimator.Start(b, msg, rm, markup, mediaRefs...)
 }
 
 // StopColorAnimation cancels an active animation in chatID (all in chat if msgID == 0, or matching msgID).
@@ -211,11 +211,28 @@ func (a *ColorAnimator) Start(
 			}
 
 			phase = (phase + 1) % len(colorCycle)
+			animMK := ApplyColorPhase(markup, phase)
+			if !ContainsRichButtonRows(stableRM.Html) && len(animMK.InlineKeyboard) > 0 {
+				if err := EditReplyMarkup(b, targetMsg, animMK); err != nil {
+					if IsMessageGoneError(err) {
+						return
+					}
+					if waitSec := RetryAfterSeconds(err); waitSec > 0 {
+						a.setCooldown(chatID, time.Duration(waitSec+1)*time.Second)
+						continue
+					}
+					if strings.Contains(strings.ToLower(err.Error()), "bad request") {
+						slog.Debug("stopping color animation after markup edit error", "chat_id", chatID, "msg_id", targetMsg.MessageId, "error", err)
+						return
+					}
+				}
+				continue
+			}
+
 			animRM := stableRM
 			if ContainsRichButtons(animRM.Html) {
 				animRM.Html = CycleRichButtonsHTML(animRM.Html, phase)
 			}
-			animMK := ApplyColorPhase(markup, phase)
 
 			edited, err := EditRichPreserveMedia(b, targetMsg, animRM, animMK, mediaRefs...)
 			if err != nil {
@@ -351,25 +368,77 @@ func (a *ColorAnimator) setCooldown(chatID int64, d time.Duration) {
 	a.mu.Unlock()
 }
 
+func mediaKindAndExistingFileID(media any) (bool, string) {
+	switch v := media.(type) {
+	case gotgbot.InputMediaVideo:
+		return true, inputFileByIDValue(v.Media)
+	case *gotgbot.InputMediaVideo:
+		if v != nil {
+			return true, inputFileByIDValue(v.Media)
+		}
+		return true, ""
+	case gotgbot.InputMediaAnimation:
+		if id := inputFileByIDValue(v.Media); id != "" {
+			return true, PlayerVideoFileID(id, true)
+		}
+		return true, ""
+	case *gotgbot.InputMediaAnimation:
+		if v != nil {
+			if id := inputFileByIDValue(v.Media); id != "" {
+				return true, PlayerVideoFileID(id, true)
+			}
+		}
+		return true, ""
+	case gotgbot.InputMediaPhoto:
+		return false, inputFileByIDValue(v.Media)
+	case *gotgbot.InputMediaPhoto:
+		if v != nil {
+			return false, inputFileByIDValue(v.Media)
+		}
+	}
+	return false, ""
+}
+
 func stabilizeAnimatedMedia(rm gotgbot.InputRichMessage, msg *gotgbot.Message, refs []string) (gotgbot.InputRichMessage, bool) {
 	if len(rm.Media) == 0 {
 		return rm, true
 	}
 	photoIDs := ExtractPhotoFileIDs(msg)
+	videoIDs := ExtractVideoFileIDs(msg)
+	pi, vi := 0, 0
 	outMedias := make([]gotgbot.InputRichMessageMedia, 0, len(rm.Media))
 	for i, m := range rm.Media {
+		isVid, existingID := mediaKindAndExistingFileID(m.Media)
+		if isVid {
+			fid := ""
+			if vi < len(videoIDs) && videoIDs[vi] != "" {
+				fid = videoIDs[vi]
+			} else if existingID != "" {
+				fid = existingID
+			}
+			vi++
+			if fid != "" {
+				if wrapped, ok := OpenRichVideoByFileID(m.Id, fid); ok {
+					outMedias = append(outMedias, wrapped)
+				}
+			}
+			continue
+		}
+
 		fid := ""
-		if i < len(photoIDs) && photoIDs[i] != "" {
-			fid = photoIDs[i]
+		if pi < len(photoIDs) && photoIDs[pi] != "" {
+			fid = photoIDs[pi]
 		} else if i < len(refs) && refs[i] != "" {
 			if cached, ok := CachedFileID(refs[i]); ok {
 				fid = cached
 			}
+		} else if existingID != "" {
+			fid = existingID
 		}
+		pi++
 		if fid != "" {
 			if wrapped, ok := OpenRichPhotoByFileID(m.Id, fid); ok {
 				outMedias = append(outMedias, wrapped)
-				continue
 			}
 		}
 	}

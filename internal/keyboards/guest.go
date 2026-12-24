@@ -53,7 +53,9 @@ func SanitizeGuestMarkup(cfg *config.Config, markup gotgbot.InlineKeyboardMarkup
 				if !isValidButtonURL(target) {
 					continue
 				}
-				btn = URLButton(btn.Text, target, btn.Style)
+				converted := URLButton(btn.Text, target, btn.Style)
+				converted.IconCustomEmojiId = btn.IconCustomEmojiId
+				btn = converted
 			}
 			if btn.Url != "" && !isValidButtonURL(btn.Url) {
 				continue
@@ -128,6 +130,16 @@ func AnswerGuestRich(
 			ReplyMarkup:         attachMK,
 		}
 		_, err := b.AnswerGuestQuery(guestQueryID, res, nil)
+		if err != nil && ShouldFallbackCustomEmoji(err, rm.Html) {
+			cleanRM := rm
+			cleanRM.Html = StripCustomEmojiHTML(rm.Html)
+			res.InputMessageContent = gotgbot.InputRichMessageContent{RichMessage: cleanRM}
+			if attachMK != nil {
+				rep := StripButtonCustomEmojiIDs(*attachMK)
+				res.ReplyMarkup = &rep
+			}
+			_, err = b.AnswerGuestQuery(guestQueryID, res, nil)
+		}
 		if err != nil && isButtonUserError(err) {
 			safeRM := rm
 			safeRM.Html = replaceRichDevURLWithCallback(rm.Html)
@@ -263,7 +275,7 @@ func AnswerGuestStart(b *gotgbot.Bot, cfg *config.Config, guestQueryID string, u
 
 // AnswerGuestHelp answers a Guest Mode help request (`@bot help`) with the interactive Help panel.
 func AnswerGuestHelp(b *gotgbot.Bot, cfg *config.Config, guestQueryID string, page int) error {
-	if page < 1 || page > 3 {
+	if page < 1 || page > 2 {
 		page = 1
 	}
 	var supportURL, helpImg string
@@ -279,12 +291,18 @@ func AnswerGuestHelp(b *gotgbot.Bot, cfg *config.Config, guestQueryID string, pa
 
 	var withMedia *gotgbot.InputRichMessage
 	var photoURL string
+	linkIcon := IconHTML(cfg, "link")
+	crownIcon := IconHTML(cfg, "crown")
+	globeIcon := IconHTML(cfg, "globe")
 	if fid, ok := CachedFileID(helpImg); ok {
 		if m, mOK := OpenRichPhotoByFileID("help_banner", fid); mOK {
 			rm := gotgbot.InputRichMessage{
 				Html: fmt.Sprintf(
-					"<img src=\"tg://photo?id=help_banner\"/>\n<blockquote>\n<p>🔗 ᴀsᴋ ʏᴏᴜʀ ᴅᴏᴜʙᴛs ᴀᴛ <a href=\"%s\">sᴜᴘᴘᴏʀᴛ ᴄʜᴀᴛ</a><br/>✧ ʜᴇʟᴘ ᴅᴇᴛᴀɪʟs ✧<br/>ᴄʜᴏᴏsᴇ ᴛʜᴇ ᴄᴀᴛᴇɢᴏʀʏ ғᴏʀ ᴡʜɪᴄʜ ʏᴏᴜ ᴡᴀɴɴᴀ ɢᴇᴛ ʜᴇʟᴘ. 👑 ᴠɪᴘ-sᴛʏʟᴇ sᴜᴘᴘᴏʀᴛ: ᴘʀɪᴏʀɪᴛʏ ʜᴇʟᴘ, ᴀɴʏᴛɪᴍᴇ. 🌐 ʟᴀɴɢᴜᴀɢᴇs: ᴀᴠᴀɪʟᴀʙʟᴇ ɪɴ 7 ʟᴀɴɢᴜᴀɢᴇs. ᴀʟʟ ᴄᴏᴍᴍᴀɴᴅs ᴄᴀɴ ʙᴇ ᴜsᴇᴅ ᴡɪᴛʜ: /</p>\n</blockquote>\n%s",
+					"<img src=\"tg://photo?id=help_banner\"/>\n<blockquote>\n<p>%s ᴀsᴋ ʏᴏᴜʀ ᴅᴏᴜʙᴛs ᴀᴛ <a href=\"%s\">sᴜᴘᴘᴏʀᴛ ᴄʜᴀᴛ</a><br/>✧ ʜᴇʟᴘ ᴅᴇᴛᴀɪʟs ✧<br/>ᴄʜᴏᴏsᴇ ᴛʜᴇ ᴄᴀᴛᴇɢᴏʀʏ ғᴏʀ ᴡʜɪᴄʜ ʏᴏᴜ ᴡᴀɴɴᴀ ɢᴇᴛ ʜᴇʟᴘ. %s ᴠɪᴘ-sᴛʏʟᴇ sᴜᴘᴘᴏʀᴛ: ᴘʀɪᴏʀɪᴛʏ ʜᴇʟᴘ, ᴀɴʏᴛɪᴍᴇ. %s ʟᴀɴɢᴜᴀɢᴇs: ᴀᴠᴀɪʟᴀʙʟᴇ ɪɴ 7 ʟᴀɴɢᴜᴀɢᴇs. ᴀʟʟ ᴄᴏᴍᴍᴀɴᴅs ᴄᴀɴ ʙᴇ ᴜsᴇᴅ ᴡɪᴛʜ: /</p>\n</blockquote>\n%s",
+					linkIcon,
 					EscapeHTML(supportURL),
+					crownIcon,
+					globeIcon,
 					RichButtonsFromMarkup(markup, ""),
 				),
 				Media: []gotgbot.InputRichMessageMedia{m},
@@ -298,8 +316,11 @@ func AnswerGuestHelp(b *gotgbot.Bot, cfg *config.Config, guestQueryID string, pa
 
 	noMedia := gotgbot.InputRichMessage{
 		Html: fmt.Sprintf(
-			"<blockquote>\n<p>🔗 ᴀsᴋ ʏᴏᴜʀ ᴅᴏᴜʙᴛs ᴀᴛ <a href=\"%s\">sᴜᴘᴘᴏʀᴛ ᴄʜᴀᴛ</a><br/>✧ ʜᴇʟᴘ ᴅᴇᴛᴀɪʟs ✧<br/>ᴄʜᴏᴏsᴇ ᴛʜᴇ ᴄᴀᴛᴇɢᴏʀʏ ғᴏʀ ᴡʜɪᴄʜ ʏᴏᴜ ᴡᴀɴɴᴀ ɢᴇᴛ ʜᴇʟᴘ. 👑 ᴠɪᴘ-sᴛʏʟᴇ sᴜᴘᴘᴏʀᴛ: ᴘʀɪᴏʀɪᴛʏ ʜᴇʟᴘ, ᴀɴʏᴛɪᴍᴇ. 🌐 ʟᴀɴɢᴜᴀɢᴇs: ᴀᴠᴀɪʟᴀʙʟᴇ ɪɴ 7 ʟᴀɴɢᴜᴀɢᴇs. ᴀʟʟ ᴄᴏᴍᴍᴀɴᴅs ᴄᴀɴ ʙᴇ ᴜsᴇᴅ ᴡɪᴛʜ: /</p>\n</blockquote>\n%s",
+			"<blockquote>\n<p>%s ᴀsᴋ ʏᴏᴜʀ ᴅᴏᴜʙᴛs ᴀᴛ <a href=\"%s\">sᴜᴘᴘᴏʀᴛ ᴄʜᴀᴛ</a><br/>✧ ʜᴇʟᴘ ᴅᴇᴛᴀɪʟs ✧<br/>ᴄʜᴏᴏsᴇ ᴛʜᴇ ᴄᴀᴛᴇɢᴏʀʏ ғᴏʀ ᴡʜɪᴄʜ ʏᴏᴜ ᴡᴀɴɴᴀ ɢᴇᴛ ʜᴇʟᴘ. %s ᴠɪᴘ-sᴛʏʟᴇ sᴜᴘᴘᴏʀᴛ: ᴘʀɪᴏʀɪᴛʏ ʜᴇʟᴘ, ᴀɴʏᴛɪᴍᴇ. %s ʟᴀɴɢᴜᴀɢᴇs: ᴀᴠᴀɪʟᴀʙʟᴇ ɪɴ 7 ʟᴀɴɢᴜᴀɢᴇs. ᴀʟʟ ᴄᴏᴍᴍᴀɴᴅs ᴄᴀɴ ʙᴇ ᴜsᴇᴅ ᴡɪᴛʜ: /</p>\n</blockquote>\n%s",
+			linkIcon,
 			EscapeHTML(supportURL),
+			crownIcon,
+			globeIcon,
 			RichButtonsFromMarkup(markup, ""),
 		),
 	}
@@ -319,7 +340,7 @@ func isPublicSafeImageURL(raw string) bool {
 // AnswerGuestSong answers a Guest Mode `@bot <song>` query with track details and quick MP3 / Add Group actions.
 func AnswerGuestSong(b *gotgbot.Bot, cfg *config.Config, guestQueryID string, tr *music.Track) error {
 	if tr == nil {
-		return AnswerGuestQuote(b, cfg, guestQueryID, "♫ Track Not Found", TrackNotFoundHTML)
+		return AnswerGuestQuote(b, cfg, guestQueryID, "Track Not Found", TrackNotFoundQuoteHTML(cfg))
 	}
 	botName := guestBotName(cfg)
 
@@ -335,17 +356,17 @@ func AnswerGuestSong(b *gotgbot.Bot, cfg *config.Config, guestQueryID string, tr
 	var rows [][]gotgbot.InlineKeyboardButton
 	var row1 []gotgbot.InlineKeyboardButton
 	if cfg != nil && tr.ID != "" {
-		row1 = append(row1, URLButton("🎵 Get MP3 in PM", cfg.BotDeepLink("song_"+tr.ID), StylePrimary))
+		row1 = append(row1, URLButtonWithIcon(cfg, "btn_download", ButtonLabel(cfg, "btn_download", "music", "Get MP3 in PM"), cfg.BotDeepLink("song_"+tr.ID), StylePrimary))
 	}
 	if isValidButtonURL(tr.URL) {
-		row1 = append(row1, URLButton("▶ Open Track", tr.URL, StyleSuccess))
+		row1 = append(row1, URLButtonWithIcon(cfg, "btn_play", ButtonLabel(cfg, "btn_play", "play", "Open Track"), tr.URL, StyleSuccess))
 	}
 	if len(row1) > 0 {
 		rows = append(rows, row1)
 	}
 	var row2 []gotgbot.InlineKeyboardButton
 	if cfg != nil {
-		row2 = append(row2, URLButton("🔊 Add Me to Play in VC", cfg.AddGroupURL(), StyleDanger))
+		row2 = append(row2, URLButtonWithIcon(cfg, "btn_add_group", ButtonLabel(cfg, "btn_add_group", "speaker", "Add Me to Play in VC"), cfg.AddGroupURL(), StyleDanger))
 	}
 	if len(row2) > 0 {
 		rows = append(rows, row2)
@@ -353,18 +374,23 @@ func AnswerGuestSong(b *gotgbot.Bot, cfg *config.Config, guestQueryID string, tr
 	markup := SanitizeGuestMarkup(cfg, gotgbot.InlineKeyboardMarkup{InlineKeyboard: rows})
 
 	bodyHTML := fmt.Sprintf(
-		"<blockquote><p>🎵 <b>%s</b><br/><br/>🎤 <b>ᴧʀᴛɪsᴛ:</b> %s<br/>⏱ <b>ᴅᴜʀᴧᴛɪση:</b> <code>%s</code><br/><br/>✦ <i>Tap <b>Get MP3 in PM</b> for instant audio, or add me to play in Voice Chat!</i></p></blockquote>",
+		"<blockquote><p>%s <b>%s</b><br/><br/>%s <b>ᴧʀᴛɪsᴛ:</b> %s<br/>%s <b>ᴅᴜʀᴧᴛɪση:</b> <code>%s</code><br/><br/>%s <i>Tap <b>Get MP3 in PM</b> for instant audio, or add me to play in Voice Chat!</i></p></blockquote>",
+		IconHTML(cfg, "music"),
 		EscapeHTML(tr.Title),
+		IconHTML(cfg, "mic"),
 		EscapeHTML(artist),
+		IconHTML(cfg, "time"),
 		EscapeHTML(dur),
+		IconHTML(cfg, "brand"),
 	)
-	noMedia := RichCardWithButtons("🎶 "+tr.Title, bodyHTML, botName+" • Guest Mode", markup)
+	headingHTML := FormatIconHeading(cfg, "notes", tr.Title)
+	noMedia := RichCardWithHTMLHeading(headingHTML, bodyHTML, botName+" • Guest Mode", markup)
 
 	var withMedia *gotgbot.InputRichMessage
 	var photoURL string
 	if isPublicSafeImageURL(tr.Thumbnail) {
 		photoURL = strings.TrimSpace(tr.Thumbnail)
-		rm := RichCardWithButtons("🎶 "+tr.Title, "<img src=\"tg://photo?id=thumb\"/>\n"+bodyHTML, botName+" • Guest Mode", markup)
+		rm := RichCardWithHTMLHeading(headingHTML, "<img src=\"tg://photo?id=thumb\"/>\n"+bodyHTML, botName+" • Guest Mode", markup)
 		rm.Media = []gotgbot.InputRichMessageMedia{{
 			Id:    "thumb",
 			Media: gotgbot.InputMediaPhoto{Media: gotgbot.InputFileByURL(photoURL)},
@@ -381,8 +407,8 @@ func AnswerGuestLyrics(b *gotgbot.Bot, cfg *config.Config, guestQueryID, title, 
 	var rows [][]gotgbot.InlineKeyboardButton
 	if cfg != nil {
 		rows = append(rows, []gotgbot.InlineKeyboardButton{
-			URLButton("Add Me in your Group", cfg.AddGroupURL(), StylePrimary),
-			URLButton("Support", cfg.SupportURL, StyleDanger),
+			URLButtonWithIcon(cfg, "btn_add_group", "Add Me in your Group", cfg.AddGroupURL(), StylePrimary),
+			URLButtonWithIcon(cfg, "btn_support", "Support", cfg.SupportURL, StyleDanger),
 		})
 	}
 	markup := SanitizeGuestMarkup(cfg, gotgbot.InlineKeyboardMarkup{InlineKeyboard: rows})
@@ -390,12 +416,12 @@ func AnswerGuestLyrics(b *gotgbot.Bot, cfg *config.Config, guestQueryID, title, 
 	if len(lyricsBody) > 3800 {
 		lyricsBody = lyricsBody[:3800] + "\n..."
 	}
-	heading := "📝 " + title
+	heading := title
 	if strings.TrimSpace(artist) != "" {
 		heading += " — " + artist
 	}
 	body := fmt.Sprintf("<blockquote expandable><p>%s</p></blockquote>", strings.ReplaceAll(EscapeHTML(lyricsBody), "\n", "<br/>"))
-	noMedia := RichCardWithButtons(heading, body, botName+" • Lyrics", markup)
+	noMedia := RichCardWithHTMLHeading(FormatIconHeading(cfg, "lyrics", heading), body, botName+" • Lyrics", markup)
 	return AnswerGuestRich(b, cfg, guestQueryID, heading, nil, noMedia, "", richHTMLToLegacyHTML(noMedia.Html), markup)
 }
 
@@ -404,8 +430,8 @@ func AnswerGuestQuote(b *gotgbot.Bot, cfg *config.Config, guestQueryID, title, q
 	var rows [][]gotgbot.InlineKeyboardButton
 	if cfg != nil {
 		rows = append(rows, []gotgbot.InlineKeyboardButton{
-			URLButton("Add Me in your Group", cfg.AddGroupURL(), StylePrimary),
-			URLButton("Commands", cfg.HelpDeepLinkURL(), StyleSuccess),
+			URLButtonWithIcon(cfg, "btn_add_group", "Add Me in your Group", cfg.AddGroupURL(), StylePrimary),
+			URLButtonWithIcon(cfg, "btn_help", "Commands", cfg.HelpDeepLinkURL(), StyleSuccess),
 		})
 	}
 	markup := SanitizeGuestMarkup(cfg, gotgbot.InlineKeyboardMarkup{InlineKeyboard: rows})
@@ -438,6 +464,19 @@ func EditInlineGuestRich(b *gotgbot.Bot, cfg *config.Config, inlineMsgID string,
 		return err
 	}
 
+	if ShouldFallbackCustomEmoji(err, inlineRM.Html) {
+		inlineRM.Html = StripCustomEmojiHTML(inlineRM.Html)
+		cleanMK = StripButtonCustomEmojiIDs(cleanMK)
+		safeMK = StripButtonCustomEmojiIDs(safeMK)
+		opts.RichMessage = &inlineRM
+		if !ContainsRichButtonRows(inlineRM.Html) && len(cleanMK.InlineKeyboard) > 0 {
+			opts.ReplyMarkup = cleanMK
+		}
+		if _, _, cleanErr := b.EditMessageText(opts); cleanErr == nil || strings.Contains(cleanErr.Error(), "message is not modified") {
+			return nil
+		}
+	}
+
 	// Retry Rich body without <tg-button-row> + ReplyMarkup when inline Rich buttons fail.
 	strippedHTML := stripRichButtonTags(stripRichMediaTags(inlineRM.Html))
 	if strippedHTML != "" {
@@ -456,7 +495,7 @@ func EditInlineGuestRich(b *gotgbot.Bot, cfg *config.Config, inlineMsgID string,
 
 	legacy := richHTMLToLegacyHTML(inlineRM.Html)
 	if strings.TrimSpace(legacy) == "" {
-		legacy = "✨"
+		legacy = IconText(cfg, "brand")
 	}
 	for _, mk := range uniqueMarkups(safeMK, stripButtonStyles(safeMK)) {
 		_, _, err3 := b.EditMessageText(&gotgbot.EditMessageTextOpts{

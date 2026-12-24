@@ -19,6 +19,7 @@ type HelpCategory struct {
 	Key         string
 	Label       string
 	Page        int
+	IconSlot    string
 	Title       string
 	Summary     string
 	Commands    []HelpCommandDoc
@@ -28,11 +29,12 @@ type HelpCategory struct {
 var helpCategories = []HelpCategory{
 	// Page 1
 	{
-		Key:     "admin",
-		Label:   "Admin",
-		Page:    1,
-		Title:   "🛡 ADMIN COMMANDS",
-		Summary: "Voice chat & group admin controls",
+		Key:      "admin",
+		Label:    "Admin",
+		Page:     1,
+		IconSlot: "shield",
+		Title:    "ADMIN COMMANDS",
+		Summary:  "Voice chat & group admin controls",
 		Commands: []HelpCommandDoc{
 			{"/pause", "Pause current voice chat stream"},
 			{"/resume", "Resume paused stream"},
@@ -43,11 +45,12 @@ var helpCategories = []HelpCategory{
 		},
 	},
 	{
-		Key:     "auth",
-		Label:   "Auth",
-		Page:    1,
-		Title:   "🔑 AUTH USERS",
-		Summary: "Grant non-admins playback control rights",
+		Key:      "auth",
+		Label:    "Auth",
+		Page:     1,
+		IconSlot: "key",
+		Title:    "AUTH USERS",
+		Summary:  "Grant non-admins playback control rights",
 		Commands: []HelpCommandDoc{
 			{"/auth [reply|id]", "Authorize user in this group"},
 			{"/unauth [reply|id]", "Revoke user authorization"},
@@ -55,22 +58,24 @@ var helpCategories = []HelpCategory{
 		},
 	},
 	{
-		Key:     "gcast",
-		Label:   "G-Cast",
-		Page:    1,
-		Title:   "📢 GLOBAL BROADCAST (SUDO)",
-		Summary: "Broadcast announcements to tracked chats & users",
+		Key:      "gcast",
+		Label:    "G-Cast",
+		Page:     1,
+		IconSlot: "broadcast",
+		Title:    "GLOBAL BROADCAST (SUDO)",
+		Summary:  "Broadcast messages to tracked chats & users",
 		Commands: []HelpCommandDoc{
 			{"/gcast [-user] [-pin] [-btn ...]", "Broadcast replied msg/text with optional buttons"},
 			{"/broadcast", "Alias for /gcast (auto-copies reply buttons)"},
 		},
 	},
 	{
-		Key:     "blchat",
-		Label:   "BL-Chat",
-		Page:    1,
-		Title:   "🚫 BLACKLIST CHAT (SUDO)",
-		Summary: "Block abusive chats from bot usage",
+		Key:      "blchat",
+		Label:    "BL-Chat",
+		Page:     1,
+		IconSlot: "ban",
+		Title:    "BLACKLIST CHAT (SUDO)",
+		Summary:  "Block abusive chats from bot usage",
 		Commands: []HelpCommandDoc{
 			{"/blchat [chat_id] [reason]", "Blacklist current or target group"},
 			{"/unblchat [chat_id]", "Remove chat from blacklist"},
@@ -78,11 +83,12 @@ var helpCategories = []HelpCategory{
 		},
 	},
 	{
-		Key:     "blusers",
-		Label:   "BL-Users",
-		Page:    1,
-		Title:   "⛔ BLACKLIST USERS (SUDO)",
-		Summary: "Block specific users locally",
+		Key:      "blusers",
+		Label:    "BL-Users",
+		Page:     1,
+		IconSlot: "ban",
+		Title:    "BLACKLIST USERS (SUDO)",
+		Summary:  "Block specific users locally",
 		Commands: []HelpCommandDoc{
 			{"/block [reply|id]", "Blacklist user"},
 			{"/unblock [reply|id]", "Unblock user"},
@@ -90,11 +96,12 @@ var helpCategories = []HelpCategory{
 		},
 	},
 	{
-		Key:     "cplay",
-		Label:   "C-Play",
-		Page:    1,
-		Title:   "📡 CHANNEL PLAY",
-		Summary: "Stream audio into a linked channel voice chat",
+		Key:      "cplay",
+		Label:    "C-Play",
+		Page:     1,
+		IconSlot: "broadcast",
+		Title:    "CHANNEL PLAY",
+		Summary:  "Stream audio into a linked channel voice chat",
 		Commands: []HelpCommandDoc{
 			{"/channelplay <channel_id>", "Link target channel to group"},
 			{"/channelplay disable", "Unlink channel"},
@@ -102,11 +109,12 @@ var helpCategories = []HelpCategory{
 		},
 	},
 	{
-		Key:     "gban",
-		Label:   "G-Ban",
-		Page:    1,
-		Title:   "🔨 GLOBAL BAN (SUDO)",
-		Summary: "Ban abusive users across all chats",
+		Key:      "gban",
+		Label:    "G-Ban",
+		Page:     1,
+		IconSlot: "ban",
+		Title:    "GLOBAL BAN (SUDO)",
+		Summary:  "Ban abusive users across all chats",
 		Commands: []HelpCommandDoc{
 			{"/gban [reply|id] [reason]", "Globally ban user"},
 			{"/ungban [reply|id]", "Lift global ban"},
@@ -114,22 +122,24 @@ var helpCategories = []HelpCategory{
 		},
 	},
 	{
-		Key:     "loop",
-		Label:   "Loop",
-		Page:    1,
-		Title:   "🔁 LOOP & AUTOPLAY",
-		Summary: "Repeat & continuous music discovery",
+		Key:      "loop",
+		Label:    "Loop",
+		Page:     1,
+		IconSlot: "loop",
+		Title:    "LOOP & AUTOPLAY",
+		Summary:  "Repeat & continuous music discovery",
 		Commands: []HelpCommandDoc{
 			{"/loop [off|track|queue]", "Set repeat mode"},
 			{"/autoplay [on|off]", "Auto-queue related songs when queue ends"},
 		},
 	},
 	{
-		Key:     "log",
-		Label:   "Log",
-		Page:    1,
-		Title:   "📜 LOGGING",
-		Summary: "Play log toggles & structured runtime logs",
+		Key:      "log",
+		Label:    "Log",
+		Page:     1,
+		IconSlot: "logs",
+		Title:    "LOGGING",
+		Summary:  "Play log toggles & structured runtime logs",
 		Commands: []HelpCommandDoc{
 			{"/logger [on|off]", "Toggle play logging for this chat"},
 			{"/logs", "Inspect recent structured JSON logs (Sudo)"},
@@ -138,58 +148,63 @@ var helpCategories = []HelpCategory{
 
 	// Page 2
 	{
-		Key:     "ping",
-		Label:   "Ping",
-		Page:    2,
-		Title:   "📡 PING & STATS",
-		Summary: "Live health, latency & MongoDB metrics",
+		Key:      "ping",
+		Label:    "Ping",
+		Page:     2,
+		IconSlot: "ping",
+		Title:    "PING & STATS",
+		Summary:  "Live health, latency & MongoDB metrics",
 		Commands: []HelpCommandDoc{
 			{"/ping", "Check Telegram, MongoDB, Music Engine & Voice health"},
 			{"/stats", "View tracked users, groups, plays & Go heap"},
 		},
 	},
 	{
-		Key:     "play",
-		Label:   "Play",
-		Page:    2,
-		Title:   "🎵 PLAY & QUEUE",
-		Summary: "Stream music or video in Telegram Voice Chat",
+		Key:      "play",
+		Label:    "Play",
+		Page:     2,
+		IconSlot: "music",
+		Title:    "PLAY & QUEUE",
+		Summary:  "Stream music or video in Telegram Voice Chat",
 		Commands: []HelpCommandDoc{
-			{"/play <song/url>", "Stream HD audio in group VC (or download MP3 in PM)"},
+			{"/play <song/url>", "Stream HD audio in group VC"},
 			{"/playforce <song/url>", "Interrupt current track & play immediately"},
-			{"/vplay <query/url>", "Stream audio + video in group VC"},
+			{"/vplay <query/url>", "Stream audio + video in VC"},
 			{"/vplayforce <query/url>", "Interrupt & stream video immediately"},
-			{"/queue", "View active track and upcoming queue"},
+			{"/queue <song/url>", "Add song to playback queue"},
 			{"/clearqueue", "Clear pending queue items"},
 		},
 	},
 	{
-		Key:     "shuffle",
-		Label:   "Shuffle",
-		Page:    2,
-		Title:   "🔀 SHUFFLE",
-		Summary: "Randomize upcoming songs",
+		Key:      "shuffle",
+		Label:    "Shuffle",
+		Page:     2,
+		IconSlot: "shuffle",
+		Title:    "SHUFFLE",
+		Summary:  "Randomize upcoming songs",
 		Commands: []HelpCommandDoc{
 			{"/shuffle", "Randomly reorder queued tracks in this chat"},
 		},
 	},
 	{
-		Key:     "seek",
-		Label:   "Seek",
-		Page:    2,
-		Title:   "⏩ SEEK",
-		Summary: "Jump forward or rewind inside current stream",
+		Key:      "seek",
+		Label:    "Seek",
+		Page:     2,
+		IconSlot: "seek",
+		Title:    "SEEK",
+		Summary:  "Jump forward or rewind inside current stream",
 		Commands: []HelpCommandDoc{
 			{"/seek <seconds>", "Jump forward by N seconds"},
 			{"/seekback <seconds>", "Rewind by N seconds"},
 		},
 	},
 	{
-		Key:     "song",
-		Label:   "Song",
-		Page:    2,
-		Title:   "🎧 SONG DOWNLOADER & LYRICS",
-		Summary: "Download MP3 audio or fetch synced lyrics",
+		Key:      "song",
+		Label:    "Song",
+		Page:     2,
+		IconSlot: "headphones",
+		Title:    "SONG DOWNLOADER & LYRICS",
+		Summary:  "Download MP3 audio or fetch synced lyrics",
 		Commands: []HelpCommandDoc{
 			{"/song <name/url>", "Download and upload MP3 audio"},
 			{"/lyrics <song>", "Fetch synced & plain song lyrics"},
@@ -197,143 +212,51 @@ var helpCategories = []HelpCategory{
 		},
 	},
 	{
-		Key:     "speed",
-		Label:   "Speed",
-		Page:    2,
-		Title:   "⚡ PLAYBACK SPEED",
-		Summary: "Real-time pitch-preserving tempo control",
+		Key:      "speed",
+		Label:    "Speed",
+		Page:     2,
+		IconSlot: "bolt",
+		Title:    "PLAYBACK SPEED",
+		Summary:  "Real-time pitch-preserving tempo control",
 		Commands: []HelpCommandDoc{
 			{"/speed <0.5 - 2.0>", "Change stream tempo (e.g. /speed 1.25)"},
 		},
 	},
 	{
-		Key:     "gpt",
-		Label:   "AI-GPT",
-		Page:    2,
-		Title:   "🤖 AI ASSISTANT (GPT)",
-		Summary: "Live-drafting AI chat assistant",
-		Commands: []HelpCommandDoc{
-			{"/gpt <prompt>", "Ask AI (streams live rich draft in DM)"},
-			{"/ask <prompt>", "Alias for /gpt"},
-		},
-	},
-	{
-		Key:     "sticker",
-		Label:   "Stick",
-		Page:    2,
-		Title:   "🧩 STICKER TOOLS",
-		Summary: "Inspect sticker metadata",
-		Commands: []HelpCommandDoc{
-			{"/stickerid", "Reply to sticker for file_id, emoji & pack"},
-			{"/getsticker", "Alias for /stickerid"},
-		},
-	},
-	{
-		Key:     "tagall",
-		Label:   "TagAll",
-		Page:    2,
-		Title:   "📣 TAG ADMINS",
-		Summary: "Mention group administrators cleanly",
+		Key:      "tagall",
+		Label:    "TagAll",
+		Page:     2,
+		IconSlot: "broadcast",
+		Title:    "TAG ADMINS",
+		Summary:  "Mention group administrators cleanly",
 		Commands: []HelpCommandDoc{
 			{"/tagall [message]", "Mention group administrators in batches"},
 			{"/cancel", "Cancel active tag-all job"},
 		},
 	},
-
-	// Page 3
 	{
-		Key:     "info",
-		Label:   "Info",
-		Page:    3,
-		Title:   "ℹ️ USER & CHAT INFO",
-		Summary: "Inspect Telegram IDs & bot role",
+		Key:      "info",
+		Label:    "Info",
+		Page:     2,
+		IconSlot: "id",
+		Title:    "USER & CHAT INFO",
+		Summary:  "Inspect Telegram IDs & bot role",
 		Commands: []HelpCommandDoc{
 			{"/id", "Display your ID, chat ID & replied user ID"},
 			{"/info", "Display user profile table"},
 		},
 	},
 	{
-		Key:     "group",
-		Label:   "Group",
-		Page:    3,
-		Title:   "👥 GROUP TOOLS",
-		Summary: "Group admin list & chat settings",
-		Commands: []HelpCommandDoc{
-			{"/admins", "List all group administrators"},
-			{"/chatinfo", "Show group ID, members, loop & play mode"},
-		},
-	},
-	{
-		Key:     "extra",
-		Label:   "Extra",
-		Page:    3,
-		Title:   "✨ EXTRA UTILITIES",
-		Summary: "Multi-platform downloader & health check",
-		Commands: []HelpCommandDoc{
-			{"/extract <url>", "Extract Reels, TikTok, Spotify & SoundCloud"},
-			{"/ping", "Check bot latency"},
-		},
-	},
-	{
-		Key:     "image",
-		Label:   "Image",
-		Page:    3,
-		Title:   "🖼 TRACK ARTWORK",
-		Summary: "HD track artwork & previews",
-		Commands: []HelpCommandDoc{
-			{"/thumb <song/url>", "Fetch track HD thumbnail & link"},
-		},
-	},
-	{
-		Key:     "action",
-		Label:   "Action",
-		Page:    3,
-		Title:   "🎭 FUN ACTIONS",
-		Summary: "Interactive group social actions",
-		Commands: []HelpCommandDoc{
-			{"/hug, /pat, /slap, /kiss", "Reply to a user for fun action cards"},
-		},
-	},
-	{
-		Key:     "search",
-		Label:   "Search",
-		Page:    3,
-		Title:   "🔍 MUSIC SEARCH",
-		Summary: "Interactive search picker",
+		Key:      "search",
+		Label:    "Search",
+		Page:     2,
+		IconSlot: "search",
+		Title:    "SEARCH & ARTWORK",
+		Summary:  "Interactive search picker & HD track artwork",
 		Commands: []HelpCommandDoc{
 			{"/search <query>", "Search tracks & pick which one to play/download"},
 			{"/yt <query>", "Alias for /search"},
-		},
-	},
-	{
-		Key:     "font",
-		Label:   "Fonts",
-		Page:    3,
-		Title:   "🔤 FANCY FONT GENERATOR",
-		Summary: "Transform text into Unicode fonts",
-		Commands: []HelpCommandDoc{
-			{"/font <text>", "Generate SmallCaps, Mono, Bold & Bubble fonts"},
-		},
-	},
-	{
-		Key:     "games",
-		Label:   "Games",
-		Page:    3,
-		Title:   "🎮 TELEGRAM MINI GAMES",
-		Summary: "Built-in Telegram animated games",
-		Commands: []HelpCommandDoc{
-			{"/dice, /dart, /bowling, /slot", "Send animated Telegram games"},
-			{"/coin", "Flip a coin (Heads/Tails)"},
-		},
-	},
-	{
-		Key:     "hastag",
-		Label:   "Hashtag",
-		Page:    3,
-		Title:   "#️⃣ HASHTAG GENERATOR",
-		Summary: "Generate music & trending hashtags",
-		Commands: []HelpCommandDoc{
-			{"/hashtag <topic>", "Generate ready-to-copy hashtags"},
+			{"/thumb <song/url>", "Fetch track HD thumbnail & link"},
 		},
 	},
 }
@@ -351,7 +274,7 @@ func GetHelpCategory(key string) (HelpCategory, bool) {
 // HelpRichMessage builds the clean photo-style Help menu with Banner photo,
 // blockquote details, and proportional colored 3-column grid buttons inside the bubble.
 func HelpRichMessage(cfg *config.Config, page int) (gotgbot.InputRichMessage, []string, func()) {
-	if page < 1 || page > 3 {
+	if page < 1 || page > 2 {
 		page = 1
 	}
 
@@ -369,13 +292,16 @@ func HelpRichMessage(cfg *config.Config, page int) (gotgbot.InputRichMessage, []
 	htmlBody := fmt.Sprintf(
 		"%s"+
 			"<blockquote>\n"+
-			"<p>🔗 ᴀsᴋ ʏᴏᴜʀ ᴅᴏᴜʙᴛs ᴀᴛ <a href=\"%s\">sᴜᴘᴘᴏʀᴛ ᴄʜᴀᴛ</a><br/>"+
+			"<p>%s ᴀsᴋ ʏᴏᴜʀ ᴅᴏᴜʙᴛs ᴀᴛ <a href=\"%s\">sᴜᴘᴘᴏʀᴛ ᴄʜᴀᴛ</a><br/>"+
 			"✧ ʜᴇʟᴘ ᴅᴇᴛᴀɪʟs ✧<br/>"+
-			"ᴄʜᴏᴏsᴇ ᴛʜᴇ ᴄᴀᴛᴇɢᴏʀʏ ғᴏʀ ᴡʜɪᴄʜ ʏᴏᴜ ᴡᴀɴɴᴀ ɢᴇᴛ ʜᴇʟᴘ. 👑 ᴠɪᴘ-sᴛʏʟᴇ sᴜᴘᴘᴏʀᴛ: ᴘʀɪᴏʀɪᴛʏ ʜᴇʟᴘ, ᴀɴʏᴛɪᴍᴇ. 🌐 ʟᴀɴɢᴜᴀɢᴇs: ᴀᴠᴀɪʟᴀʙʟᴇ ɪɴ 7 ʟᴀɴɢᴜᴀɢᴇs. ᴀʟʟ ᴄᴏᴍᴍᴀɴᴅs ᴄᴀɴ ʙᴇ ᴜsᴇᴅ ᴡɪᴛʜ: /</p>\n"+
+			"ᴄʜᴏᴏsᴇ ᴛʜᴇ ᴄᴀᴛᴇɢᴏʀʏ ғᴏʀ ᴡʜɪᴄʜ ʏᴏᴜ ᴡᴀɴɴᴀ ɢᴇᴛ ʜᴇʟᴘ. %s ᴠɪᴘ-sᴛʏʟᴇ sᴜᴘᴘᴏʀᴛ: ᴘʀɪᴏʀɪᴛʏ ʜᴇʟᴘ, ᴀɴʏᴛɪᴍᴇ. %s ʟᴀɴɢᴜᴀɢᴇs: ᴀᴠᴀɪʟᴀʙʟᴇ ɪɴ 7 ʟᴀɴɢᴜᴀɢᴇs. ᴀʟʟ ᴄᴏᴍᴍᴀɴᴅs ᴄᴀɴ ʙᴇ ᴜsᴇᴅ ᴡɪᴛʜ: /</p>\n"+
 			"</blockquote>\n"+
 			"%s",
 		imgTag,
+		IconHTML(cfg, "link"),
 		EscapeHTML(cfg.SupportURL),
+		IconHTML(cfg, "crown"),
+		IconHTML(cfg, "globe"),
 		richButtons,
 	)
 
@@ -397,21 +323,24 @@ func HelpCategoryRichMessage(cfg *config.Config, cat HelpCategory, page int) got
 	}
 
 	table := RichCompactTableHTML([]string{"Command", "Description"}, rows, cat.Summary)
-	mk := HelpCategoryMarkup(cat.Key, page)
-	return RichCardWithButtons(cat.Title, table, cfg.BotName()+" • All commands work with / or !", mk)
+	mk := HelpCategoryMarkupFor(cfg, cat.Key, page)
+	return RichCardWithHTMLHeading(FormatIconHeading(cfg, cat.IconSlot, cat.Title), table, cfg.BotName()+" • All commands work with / or !", mk)
 }
 
 // HelpCaption renders legacy HTML fallback text for Help.
 func HelpCaption(cfg *config.Config) string {
 	return fmt.Sprintf(
-		"🔗 ᴀsᴋ ʏᴏᴜʀ ᴅᴏᴜʙᴛs ᴀᴛ <a href=\"%s\">sᴜᴘᴘᴏʀᴛ ᴄʜᴀᴛ</a>\n"+
+		"%s ᴀsᴋ ʏᴏᴜʀ ᴅᴏᴜʙᴛs ᴀᴛ <a href=\"%s\">sᴜᴘᴘᴏʀᴛ ᴄʜᴀᴛ</a>\n"+
 			"<blockquote>✧ ʜᴇʟᴘ ᴅᴇᴛᴀɪʟs ✧\n"+
-			"ᴄʜᴏᴏsᴇ ᴛʜᴇ ᴄᴀᴛᴇɢᴏʀʏ ғᴏʀ ᴡʜɪᴄʜ ʏᴏᴜ ᴡᴀɴɴᴀ ɢᴇᴛ ʜᴇʟᴘ. 👑 ᴠɪᴘ-sᴛʏʟᴇ sᴜᴘᴘᴏʀᴛ: ᴘʀɪᴏʀɪᴛʏ ʜᴇʟᴘ, ᴀɴʏᴛɪᴍᴇ. 🌐 ʟᴀɴɢᴜᴀɢᴇs: ᴀᴠᴀɪʟᴀʙʟᴇ ɪɴ 7 ʟᴀɴɢᴜᴀɢᴇs. ᴀʟʟ ᴄᴏᴍᴍᴀɴᴅs ᴄᴀɴ ʙᴇ ᴜsᴇᴅ ᴡɪᴛʜ: /</blockquote>",
+			"ᴄʜᴏᴏsᴇ ᴛʜᴇ ᴄᴀᴛᴇɢᴏʀʏ ғᴏʀ ᴡʜɪᴄʜ ʏᴏᴜ ᴡᴀɴɴᴀ ɢᴇᴛ ʜᴇʟᴘ. %s ᴠɪᴘ-sᴛʏʟᴇ sᴜᴘᴘᴏʀᴛ: ᴘʀɪᴏʀɪᴛʏ ʜᴇʟᴘ, ᴀɴʏᴛɪᴍᴇ. %s ʟᴀɴɢᴜᴀɢᴇs: ᴀᴠᴀɪʟᴀʙʟᴇ ɪɴ 7 ʟᴀɴɢᴜᴀɢᴇs. ᴀʟʟ ᴄᴏᴍᴍᴀɴᴅs ᴄᴀɴ ʙᴇ ᴜsᴇᴅ ᴡɪᴛʜ: /</blockquote>",
+		IconHTML(cfg, "link"),
 		EscapeHTML(cfg.SupportURL),
+		IconHTML(cfg, "crown"),
+		IconHTML(cfg, "globe"),
 	)
 }
 
-// HelpPageMarkup builds the 3-page paginated colored grid matching the reference screenshot:
+// HelpPageMarkup builds the 2-page paginated colored grid matching the reference screenshot:
 //
 //	[ Support™ ] [ Updates™ ]         blue | green
 //	[ 3x3 category grid ]             blue | green | red
@@ -419,14 +348,14 @@ func HelpCaption(cfg *config.Config) string {
 //	[ EXIT ]                          red, full width
 func HelpPageMarkup(cfg *config.Config, page int) gotgbot.InlineKeyboardMarkup {
 	if page < 1 {
-		page = 3
-	} else if page > 3 {
+		page = 2
+	} else if page > 2 {
 		page = 1
 	}
 
 	topRow := []gotgbot.InlineKeyboardButton{
-		URLButton("Support™", cfg.SupportURL, StylePrimary),
-		URLButton("Updates™", cfg.UpdatesURL, StyleSuccess),
+		URLButtonWithIcon(cfg, "btn_support", "Support™", cfg.SupportURL, StylePrimary),
+		URLButtonWithIcon(cfg, "btn_updates", "Updates™", cfg.UpdatesURL, StyleSuccess),
 	}
 	styles := [3]string{StylePrimary, StyleSuccess, StyleDanger}
 
@@ -449,20 +378,20 @@ func HelpPageMarkup(cfg *config.Config, page int) gotgbot.InlineKeyboardMarkup {
 
 	prevPage := page - 1
 	if prevPage < 1 {
-		prevPage = 3
+		prevPage = 2
 	}
 	nextPage := page + 1
-	if nextPage > 3 {
+	if nextPage > 2 {
 		nextPage = 1
 	}
 
 	rows = append(rows,
 		[]gotgbot.InlineKeyboardButton{
-			CallbackButton("< •", fmt.Sprintf("help:page:%d", prevPage), StylePrimary),
-			CallbackButton("• >", fmt.Sprintf("help:page:%d", nextPage), StyleSuccess),
+			CallbackButtonWithIcon(cfg, "btn_prev", "< •", fmt.Sprintf("help:page:%d", prevPage), StylePrimary),
+			CallbackButtonWithIcon(cfg, "btn_next", "• >", fmt.Sprintf("help:page:%d", nextPage), StyleSuccess),
 		},
 		[]gotgbot.InlineKeyboardButton{
-			CallbackButton("Exit", "help:exit", StyleDanger),
+			CallbackButtonWithIcon(cfg, "btn_close", "Exit", "help:exit", StyleDanger),
 		},
 	)
 
@@ -471,33 +400,33 @@ func HelpPageMarkup(cfg *config.Config, page int) gotgbot.InlineKeyboardMarkup {
 
 // HelpCategoryMarkup builds clean quick-action and back-navigation buttons for an opened help category.
 func HelpCategoryMarkup(catKey string, page int) gotgbot.InlineKeyboardMarkup {
+	return HelpCategoryMarkupFor(nil, catKey, page)
+}
+
+// HelpCategoryMarkupFor builds HelpCategoryMarkup using cfg's icon/emoji settings.
+func HelpCategoryMarkupFor(cfg *config.Config, catKey string, page int) gotgbot.InlineKeyboardMarkup {
 	var rows [][]gotgbot.InlineKeyboardButton
 	switch catKey {
 	case "ping":
 		rows = append(rows, []gotgbot.InlineKeyboardButton{
-			CallbackButton("Run Ping", "cmd:ping", StylePrimary),
-			CallbackButton("Live Stats", "cmd:stats", StyleSuccess),
+			CallbackButtonWithIcon(cfg, "btn_ping", "Run Ping", "cmd:ping", StylePrimary),
+			CallbackButtonWithIcon(cfg, "btn_stats", "Live Stats", "cmd:stats", StyleSuccess),
 		})
 	case "play", "admin":
 		rows = append(rows, []gotgbot.InlineKeyboardButton{
-			CallbackButton("View Queue", "cmd:queue:view", StylePrimary),
-			CallbackButton("Now Lyrics", "cmd:lyrics:now", StyleSuccess),
+			CallbackButtonWithIcon(cfg, "btn_queue", "View Queue", "cmd:queue:view", StylePrimary),
+			CallbackButtonWithIcon(cfg, "btn_lyrics", "Now Lyrics", "cmd:lyrics:now", StyleSuccess),
 		})
 	case "info":
 		rows = append(rows, []gotgbot.InlineKeyboardButton{
-			CallbackButton("Show My ID", "cmd:id", StylePrimary),
-			CallbackButton("My Profile", "cmd:info", StyleSuccess),
-		})
-	case "group":
-		rows = append(rows, []gotgbot.InlineKeyboardButton{
-			CallbackButton("Group Admins", "cmd:admins", StylePrimary),
-			CallbackButton("Chat Info", "cmd:chatinfo", StyleSuccess),
+			CallbackButtonWithIcon(cfg, "btn_id", "Show My ID", "cmd:id", StylePrimary),
+			CallbackButtonWithIcon(cfg, "btn_profile", "My Profile", "cmd:info", StyleSuccess),
 		})
 	}
 	rows = append(rows, []gotgbot.InlineKeyboardButton{
-		CallbackButton("Back", fmt.Sprintf("help:page:%d", page), StylePrimary),
-		CallbackButton("Home", "help:home", StyleSuccess),
-		CallbackButton("Exit", "help:exit", StyleDanger),
+		CallbackButtonWithIcon(cfg, "btn_back", "Back", fmt.Sprintf("help:page:%d", page), StylePrimary),
+		CallbackButtonWithIcon(cfg, "btn_home", "Home", "help:home", StyleSuccess),
+		CallbackButtonWithIcon(cfg, "btn_close", "Exit", "help:exit", StyleDanger),
 	})
 	return gotgbot.InlineKeyboardMarkup{InlineKeyboard: rows}
 }

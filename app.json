@@ -113,6 +113,16 @@
       "value": "",
       "required": false
     },
+    "PREMIUM_EMOJI_ENABLED": {
+      "description": "Enable Telegram Premium custom emoji icons from EMOJI_CONFIG_PATH (true/false)",
+      "value": "false",
+      "required": false
+    },
+    "EMOJI_CONFIG_PATH": {
+      "description": "Path to JSON config mapping UI icon slots to Telegram Premium custom emoji IDs",
+      "value": "assets/emojis.json",
+      "required": false
+    },
     "ANAYA_API_BASE": {
       "description": "ANAYA Music API primary base URL (e.g. https://your-anaya-api.herokuapp.com)",
       "value": "",
@@ -129,7 +139,7 @@
       "required": false
     },
     "OPENAI_API_KEY": {
-      "description": "Optional OpenAI API key for /gpt command",
+      "description": "Optional OpenAI-compatible API key for AI autoplay discovery queries",
       "value": "",
       "required": false
     },
@@ -139,7 +149,7 @@
       "required": false
     },
     "OPENAI_MODEL": {
-      "description": "Model used by /gpt command",
+      "description": "Model used by AI autoplay curator",
       "value": "gpt-4o-mini",
       "required": false
     },

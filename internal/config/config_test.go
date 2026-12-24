@@ -79,3 +79,36 @@ func TestAnayaAPIConfigDefaultsAndNormalization(t *testing.T) {
 		t.Fatalf("unexpected AnayaAPIKey: %q", cfg2.AnayaAPIKey)
 	}
 }
+
+func TestPremiumEmojiConfigDefaultsAndToggle(t *testing.T) {
+	t.Setenv("BOT_TOKEN", "test-token")
+	t.Setenv("PREMIUM_EMOJI_ENABLED", "")
+	t.Setenv("PREMIUM_EMOJI", "")
+	t.Setenv("EMOJI_CONFIG_PATH", "")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if cfg.IsPremiumEmojiEnabled() {
+		t.Fatal("expected PremiumEmojiEnabled default false")
+	}
+	if cfg.ResolvedEmojiConfigPath() != "assets/emojis.json" {
+		t.Fatalf("unexpected default EmojiConfigPath: %q", cfg.ResolvedEmojiConfigPath())
+	}
+
+	cfg.SetPremiumEmojiEnabled(true)
+	if !cfg.IsPremiumEmojiEnabled() {
+		t.Fatal("expected IsPremiumEmojiEnabled true after SetPremiumEmojiEnabled(true)")
+	}
+
+	t.Setenv("PREMIUM_EMOJI_ENABLED", "true")
+	t.Setenv("EMOJI_CONFIG_PATH", "custom/emojis.json")
+	cfg2, err := Load()
+	if err != nil {
+		t.Fatalf("Load with premium emoji env failed: %v", err)
+	}
+	if !cfg2.IsPremiumEmojiEnabled() || cfg2.ResolvedEmojiConfigPath() != "custom/emojis.json" {
+		t.Fatalf("unexpected premium emoji config: enabled=%v path=%q", cfg2.IsPremiumEmojiEnabled(), cfg2.ResolvedEmojiConfigPath())
+	}
+}

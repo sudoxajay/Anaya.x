@@ -2,6 +2,7 @@ package commands
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -13,9 +14,11 @@ import (
 	"time"
 
 	"github.com/PaulSonOfLars/gotgbot/v2"
+	"github.com/PaulSonOfLars/gotgbot/v2/ext"
 
 	"anayamusic/internal/config"
 	"anayamusic/internal/keyboards"
+	"anayamusic/internal/middleware"
 )
 
 func TestParseBroadcastArgs(t *testing.T) {
@@ -82,13 +85,14 @@ func TestResolveAndSendBroadcastInlineButtons(t *testing.T) {
 	var mu sync.Mutex
 	var calls []capturedTGCall
 	var failFirstStyledCopy bool
+	var failFirstStyledSend bool
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		method := strings.TrimPrefix(r.URL.Path, "/bot123:TEST/")
 		r.Body = io.NopCloser(bytes.NewReader(raw))
 		chatID := strings.TrimSpace(r.FormValue("chat_id"))
-		payload := r.FormValue("reply_markup") + "\n" + r.FormValue("rich_message") + "\n" + string(raw)
+		payload := r.FormValue("text") + "\n" + r.FormValue("reply_markup") + "\n" + r.FormValue("rich_message") + "\n" + string(raw)
 		if rmRaw := r.FormValue("rich_message"); rmRaw != "" {
 			var rm struct {
 				Html string `json:"html"`
@@ -100,11 +104,12 @@ func TestResolveAndSendBroadcastInlineButtons(t *testing.T) {
 
 		mu.Lock()
 		calls = append(calls, capturedTGCall{Method: method, ChatID: chatID, Body: payload})
-		shouldFailStyled := failFirstStyledCopy && method == "copyMessage" && strings.Contains(payload, `"style"`)
+		shouldFailStyledCopy := failFirstStyledCopy && method == "copyMessage" && strings.Contains(payload, `"style"`)
+		shouldFailStyledSend := failFirstStyledSend && method == "sendMessage" && strings.Contains(payload, `"style"`)
 		mu.Unlock()
 
 		w.Header().Set("Content-Type", "application/json")
-		if shouldFailStyled {
+		if shouldFailStyledCopy || shouldFailStyledSend {
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = w.Write([]byte(`{"ok":false,"error_code":400,"description":"Bad Request: BUTTON_TYPE_INVALID style"}`))
 			return
@@ -168,11 +173,12 @@ func TestResolveAndSendBroadcastInlineButtons(t *testing.T) {
 		t.Fatal("expected styled-fallback CopyMessage broadcast to succeed")
 	}
 
-	// 3. Text broadcast with -btn attaches inside-bubble buttons and preserves newlines.
+	// 3. Text broadcast with -btn sends a clean plain message (no Announcement card) with buttons & newlines.
 	mu.Lock()
 	failFirstStyledCopy = false
+	failFirstStyledSend = true
 	mu.Unlock()
-	parsedText, err := parseBroadcastArgs("-btn \"Listen | https://t.me/AnayaUpdates\"\nLine A\nLine B")
+	parsedText, err := parseBroadcastArgs("-btn \"Listen | https://t.me/AnayaUpdates | green\"\nLine A\nLine B")
 	if err != nil {
 		t.Fatalf("parse text failed: %v", err)
 	}
@@ -185,7 +191,7 @@ func TestResolveAndSendBroadcastInlineButtons(t *testing.T) {
 	recorded := append([]capturedTGCall(nil), calls...)
 	mu.Unlock()
 
-	var sawCopyMarkup, sawGroupPin, sawUserPin, sawRichButtons bool
+	var sawCopyMarkup, sawGroupPin, sawUserPin, sawCleanTextWithButtons bool
 	for _, c := range recorded {
 		if c.Method == "copyMessage" && c.ChatID == "-100222" && strings.Contains(c.Body, "https://t.me/AnayaUpdates") {
 			sawCopyMarkup = true
@@ -196,11 +202,132 @@ func TestResolveAndSendBroadcastInlineButtons(t *testing.T) {
 		if c.Method == "pinChatMessage" && c.ChatID == "555" {
 			sawUserPin = true
 		}
-		if c.Method == "sendRichMessage" && c.ChatID == "-100444" && strings.Contains(c.Body, "<tg-button") && strings.Contains(c.Body, "Line A<br/>Line B") {
-			sawRichButtons = true
+		if c.Method == "sendMessage" && c.ChatID == "-100444" &&
+			strings.Contains(c.Body, "Line A\nLine B") &&
+			strings.Contains(c.Body, "https://t.me/AnayaUpdates") &&
+			!strings.Contains(c.Body, `"style"`) &&
+			!strings.Contains(c.Body, "Announcement") &&
+			!strings.Contains(c.Body, "<blockquote>") &&
+			!strings.Contains(c.Body, "<footer>") &&
+			!strings.Contains(c.Body, "<h3>") {
+			sawCleanTextWithButtons = true
 		}
 	}
-	if !sawCopyMarkup || !sawGroupPin || sawUserPin || !sawRichButtons {
-		t.Fatalf("unexpected broadcast API trace: copy=%v groupPin=%v userPin=%v richBtn=%v calls=%+v", sawCopyMarkup, sawGroupPin, sawUserPin, sawRichButtons, recorded)
+	if !sawCopyMarkup || !sawGroupPin || sawUserPin || !sawCleanTextWithButtons {
+		t.Fatalf("unexpected broadcast API trace: copy=%v groupPin=%v userPin=%v cleanTextBtn=%v calls=%+v", sawCopyMarkup, sawGroupPin, sawUserPin, sawCleanTextWithButtons, recorded)
+	}
+}
+
+func TestTagAllCleanTextWithoutAnnouncement(t *testing.T) {
+	noNote := formatTagBatchHTML("", []string{`<a href="tg://user?id=1">Alice</a>`, `<a href="tg://user?id=2">Bob</a>`})
+	if noNote != `<a href="tg://user?id=1">Alice</a> • <a href="tg://user?id=2">Bob</a>` {
+		t.Fatalf("unexpected empty-note tag format: %q", noNote)
+	}
+	withNote := formatTagBatchHTML("Join VC <3", []string{`<a href="tg://user?id=1">Alice</a>`})
+	if withNote != "Join VC &lt;3\n\n"+`<a href="tg://user?id=1">Alice</a>` {
+		t.Fatalf("unexpected note tag format: %q", withNote)
+	}
+
+	var mu sync.Mutex
+	var sentBodies []string
+	var methods []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		method := strings.TrimPrefix(r.URL.Path, "/bot123:TEST/")
+		mu.Lock()
+		methods = append(methods, method)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if method == "getChatMember" {
+			_, _ = w.Write([]byte(`{"ok":true,"result":{"status":"creator","user":{"id":101,"is_bot":false,"first_name":"Owner"}}}`))
+			return
+		}
+		if method == "getChatAdministrators" {
+			_, _ = w.Write([]byte(`{"ok":true,"result":[{"status":"creator","user":{"id":101,"is_bot":false,"first_name":"Owner"}},{"status":"administrator","user":{"id":202,"is_bot":false,"first_name":"Mod"}},{"status":"administrator","user":{"id":9000,"is_bot":true,"first_name":"Bot"}}]}`))
+			return
+		}
+		_, searchable := extractChatIDAndText(r, raw)
+		if method == "sendMessage" {
+			mu.Lock()
+			sentBodies = append(sentBodies, searchable)
+			mu.Unlock()
+		}
+		_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":88,"chat":{"id":-10077,"type":"supergroup"}}}`))
+	}))
+	defer srv.Close()
+
+	cfg := &config.Config{
+		OwnerID:   101,
+		SudoUsers: map[int64]struct{}{101: {}},
+	}
+	cfg.SetBotIdentity(9000, "ANAYA MUSIC", "AnayaMusicBot")
+	b := &gotgbot.Bot{
+		Token: "123:TEST",
+		User:  gotgbot.User{Id: 9000, IsBot: true, FirstName: "ANAYA MUSIC", Username: "AnayaMusicBot"},
+		BotClient: &gotgbot.BaseBotClient{
+			Client:             http.Client{Timeout: 2 * time.Second},
+			DefaultRequestOpts: &gotgbot.RequestOpts{APIURL: srv.URL},
+		},
+	}
+	deps := &Deps{
+		Cfg:     cfg,
+		Guard:   middleware.NewGuard(cfg, nil, slog.New(slog.NewTextHandler(io.Discard, nil))),
+		Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+		tagJobs: make(map[int64]context.CancelFunc),
+	}
+
+	runTag := func(rawCmd string) {
+		msg := &gotgbot.Message{
+			MessageId: 10,
+			Chat:      gotgbot.Chat{Id: -10077, Type: "supergroup"},
+			From:      &gotgbot.User{Id: 101, FirstName: "Owner"},
+			Text:      rawCmd,
+			Entities:  []gotgbot.MessageEntity{{Type: "bot_command", Offset: 0, Length: 7}},
+		}
+		u := &gotgbot.Update{UpdateId: 1, Message: msg}
+		_ = deps.TagAll(b, ext.NewContext(b, u, nil))
+	}
+
+	runTag("/tagall")
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := len(sentBodies)
+		mu.Unlock()
+		if n >= 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	runTag("/tagall Come join VC")
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := len(sentBodies)
+		mu.Unlock()
+		if n >= 2 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	mu.Lock()
+	got := append([]string(nil), sentBodies...)
+	seenMethods := append([]string(nil), methods...)
+	mu.Unlock()
+	if len(got) != 2 {
+		t.Fatalf("expected 2 tagall messages, got %d (methods=%v bodies=%+v)", len(got), seenMethods, got)
+	}
+	for _, body := range got {
+		if strings.Contains(body, "Attention!") || strings.Contains(body, "<blockquote>") || strings.Contains(body, "<h3>") || strings.Contains(body, "<footer>") {
+			t.Fatalf("expected clean tag message without announcement card, got: %s", body)
+		}
+	}
+	if !strings.Contains(got[0], `tg://user?id=101`) || !strings.Contains(got[0], `tg://user?id=202`) || strings.Contains(got[0], `tg://user?id=9000`) {
+		t.Fatalf("expected non-bot admin mentions only, got: %s", got[0])
+	}
+	if !strings.Contains(got[1], "Come join VC\n\n") {
+		t.Fatalf("expected custom note above mentions, got: %s", got[1])
 	}
 }
